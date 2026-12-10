@@ -1,14 +1,9 @@
-let sequence = 100;
-
-function nextSequence() {
-  sequence += 1;
-  return sequence;
-}
+const crypto = require('crypto');
 
 function generateId(prefix) {
-  const seq = nextSequence();
-  const suffix = Date.now().toString().slice(-4);
-  return `${prefix}-${seq}${suffix}`;
+  const timePart = Date.now().toString(36).toUpperCase();
+  const randomPart = crypto.randomBytes(3).toString('hex').toUpperCase();
+  return `${prefix}-${timePart}${randomPart}`;
 }
 
 module.exports = {

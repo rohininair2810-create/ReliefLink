@@ -2,7 +2,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const userService = require('../services/userService');
 
 const getProfile = asyncHandler(async (req, res) => {
-  const profile = userService.getUserProfile(req.user.id);
+  const profile = await userService.getUserProfile(req.user.id);
   res.status(200).json({
     success: true,
     data: profile,
@@ -10,7 +10,7 @@ const getProfile = asyncHandler(async (req, res) => {
 });
 
 const updateProfile = asyncHandler(async (req, res) => {
-  const updated = userService.updateUserProfile(req.user.id, req.body);
+  const updated = await userService.updateUserProfile(req.user.id, req.body);
   res.status(200).json({
     success: true,
     message: 'Profile updated successfully.',

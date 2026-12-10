@@ -1,4 +1,5 @@
 const express = require('express');
+const { isDBReady } = require('../config/db');
 const authRoutes = require('./authRoutes');
 const userRoutes = require('./userRoutes');
 const reportRoutes = require('./reportRoutes');
@@ -11,11 +12,21 @@ const operationsRoutes = require('./operationsRoutes');
 
 const router = express.Router();
 
-router.get('/health', (req, res) => {
-  res.status(200).json({
+router.get('/health', async (_req, res) => {
+  const dbReady = await isDBReady();
+  if (!dbReady) {
+    return res.status(503).json({
+      success: false,
+      service: 'ReliefLink API',
+      database: 'unavailable',
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  return res.status(200).json({
     success: true,
     service: 'ReliefLink API',
-    phase: 'Phase 1 (In-Memory Store)',
+    database: 'connected',
     timestamp: new Date().toISOString(),
   });
 });

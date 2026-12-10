@@ -1,41 +1,79 @@
 const ApiError = require('../utils/ApiError');
 const { verifyToken } = require('../utils/jwt');
-const { store } = require('../models/store');
+const { User } = require('../models');
+const { sanitizeUser } = require('../models/User.model');
 
-/**
- * Verifies the Bearer JWT token and attaches the sanitized user object to req.user.
- */
-function authenticate(req, res, next) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return next(new ApiError(401, 'Authentication required. Missing Bearer token.'));
-  }
-
-  const token = authHeader.slice(7).trim();
-  if (!token) {
-    return next(new ApiError(401, 'Authentication required. Empty token.'));
-  }
-
+async function resolveUserFromToken(token) {
   let decoded;
   try {
     decoded = verifyToken(token);
   } catch (err) {
     if (err.name === 'TokenExpiredError') {
-      return next(new ApiError(401, 'Session expired. Please sign in again.'));
+      throw new ApiError(401, 'Session expired. Please sign in again.');
     }
-    return next(new ApiError(401, 'Invalid authentication token.'));
+    throw new ApiError(401, 'Invalid authentication token.');
   }
 
-  const user = store.users.find((u) => u.id === decoded.id);
+  const user = await User.findOne({ id: decoded.id }).lean();
   if (!user) {
-    return next(new ApiError(401, 'User account associated with token no longer exists.'));
+    throw new ApiError(401, 'User account associated with token no longer exists.');
   }
 
-  const { passwordHash: _passwordHash, ...safeUser } = user;
-  req.user = safeUser;
-  return next();
+  return sanitizeUser(user);
+}
+
+/**
+ * Verifies the Bearer JWT token and attaches the sanitized user object to req.user.
+ */
+async function authenticate(req, res, next) {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return next(new ApiError(401, 'Authentication required. Missing Bearer token.'));
+    }
+
+    const token = authHeader.slice(7).trim();
+    if (!token) {
+      return next(new ApiError(401, 'Authentication required. Empty token.'));
+    }
+
+    req.user = await resolveUserFromToken(token);
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * Attaches req.user if a valid Bearer token is provided; sets req.user = null for guests.
+ * Still rejects malformed or expired tokens if an Authorization header was sent.
+ */
+async function optionalAuthenticate(req, res, next) {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader) {
+      req.user = null;
+      return next();
+    }
+
+    if (!authHeader.startsWith('Bearer ')) {
+      return next(new ApiError(401, 'Invalid authorization header format. Expected Bearer token.'));
+    }
+
+    const token = authHeader.slice(7).trim();
+    if (!token) {
+      req.user = null;
+      return next();
+    }
+
+    req.user = await resolveUserFromToken(token);
+    return next();
+  } catch (err) {
+    return next(err);
+  }
 }
 
 module.exports = {
   authenticate,
+  optionalAuthenticate,
 };

@@ -1,3 +1,6 @@
+const mongoose = require('mongoose');
+const { applyCleanJsonTransform } = require('../utils/modelHelpers');
+
 const DONATION_TYPES = ['monetary', 'material'];
 const DONATION_STATUSES = [
   'registered',
@@ -10,9 +13,27 @@ const DONATION_STATUSES = [
   'distributed',
 ];
 
-/**
- * Future Mongoose Schema Blueprint for Donations collection (Phase 2).
- */
+const donationItemSubSchema = new mongoose.Schema(
+  {
+    id: { type: String, required: true },
+    name: { type: String, required: true },
+    category: { type: String, required: true },
+    quantity: { type: Number, required: true, min: 1 },
+    unit: { type: String, default: 'units' },
+    condition: { type: String, enum: ['new', 'good', 'fair'], default: 'good' },
+    expiryDate: { type: String },
+    pickupDropoff: { type: String, enum: ['pickup', 'dropoff'], default: 'dropoff' },
+    location: { type: String },
+    inspectionStatus: {
+      type: String,
+      enum: ['pending', 'accepted', 'rejected'],
+      default: 'pending',
+    },
+    inspectionNotes: { type: String },
+  },
+  { _id: false }
+);
+
 const donationSchemaDefinition = {
   id: { type: String, required: true, unique: true, index: true },
   donorId: { type: String, required: true, index: true },
@@ -22,13 +43,19 @@ const donationSchemaDefinition = {
   preferredZone: { type: String },
   preferredCategory: { type: String },
   message: { type: String },
-  amount: { type: Number },
+  amount: { type: Number, min: 0 },
   currency: { type: String, default: 'INR' },
   transactionRef: { type: String },
-  items: { type: Array, default: [] },
+  items: { type: [donationItemSubSchema], default: undefined },
   submittedAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now },
 };
+
+const donationSchema = applyCleanJsonTransform(
+  new mongoose.Schema(donationSchemaDefinition, { collection: 'donations' })
+);
+
+const Donation = mongoose.models.Donation || mongoose.model('Donation', donationSchema);
 
 function createDonationRecord(data) {
   const now = new Date().toISOString();
@@ -54,6 +81,7 @@ function createDonationRecord(data) {
 }
 
 module.exports = {
+  Donation,
   DONATION_TYPES,
   DONATION_STATUSES,
   donationSchemaDefinition,

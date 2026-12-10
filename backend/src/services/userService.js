@@ -1,59 +1,70 @@
-const { store } = require('../models/store');
+const { User, VolunteerProfile } = require('../models');
 const { sanitizeUser } = require('../models/User.model');
 const { ROLES } = require('../config/roles');
+const { cleanDoc } = require('../utils/modelHelpers');
 const ApiError = require('../utils/ApiError');
 
-function getUserProfile(userId) {
-  const user = store.users.find((u) => u.id === userId);
+async function getUserProfile(userId) {
+  const user = await User.findOne({ id: userId }).lean();
   if (!user) {
     throw new ApiError(404, 'User profile not found.');
   }
 
   const safeUser = sanitizeUser(user);
   if (user.role === ROLES.VOLUNTEER) {
-    const volunteerProfile = store.volunteerProfiles.find(
-      (v) => v.userId === user.id || v.id === user.id
-    );
-    return { ...safeUser, volunteerProfile: volunteerProfile || null };
+    const volunteerProfile = await VolunteerProfile.findOne({
+      $or: [{ userId: user.id }, { id: user.id }],
+    }).lean();
+    return { ...safeUser, volunteerProfile: cleanDoc(volunteerProfile) || null };
   }
 
   return safeUser;
 }
 
-function updateUserProfile(userId, updates) {
-  const userIndex = store.users.findIndex((u) => u.id === userId);
-  if (userIndex === -1) {
+async function updateUserProfile(userId, updates) {
+  const existing = await User.findOne({ id: userId }).lean();
+  if (!existing) {
     throw new ApiError(404, 'User profile not found.');
   }
 
-  const existing = store.users[userIndex];
-  const allowedFields = ['name', 'phone', 'address', 'organisation', 'department', 'jurisdiction'];
+  const allowedFields = [
+    'name',
+    'phone',
+    'address',
+    'organisation',
+    'department',
+    'jurisdiction',
+  ];
 
-  const updated = { ...existing, updatedAt: new Date().toISOString() };
+  const now = new Date();
+  const patch = { updatedAt: now };
   for (const field of allowedFields) {
     if (updates[field] !== undefined) {
-      updated[field] = typeof updates[field] === 'string' ? updates[field].trim() : updates[field];
+      patch[field] =
+        typeof updates[field] === 'string' ? updates[field].trim() : updates[field];
     }
   }
 
-  store.users[userIndex] = updated;
+  const updated = await User.findOneAndUpdate(
+    { id: userId },
+    { $set: patch },
+    { returnDocument: 'after' }
+  ).lean();
 
-  // Keep volunteer profile contact info in sync if applicable
   if (updated.role === ROLES.VOLUNTEER) {
-    const volIndex = store.volunteerProfiles.findIndex(
-      (v) => v.userId === updated.id || v.id === updated.id
+    const volPatch = {
+      name: updated.name,
+      phone: updated.phone,
+      updatedAt: now,
+    };
+    if (updates.location !== undefined) volPatch.location = updates.location;
+    if (updates.serviceArea !== undefined) volPatch.serviceArea = updates.serviceArea;
+    if (Array.isArray(updates.skills)) volPatch.skills = updates.skills;
+
+    await VolunteerProfile.findOneAndUpdate(
+      { $or: [{ userId: updated.id }, { id: updated.id }] },
+      { $set: volPatch }
     );
-    if (volIndex !== -1) {
-      store.volunteerProfiles[volIndex] = {
-        ...store.volunteerProfiles[volIndex],
-        name: updated.name,
-        phone: updated.phone,
-        location: updates.location ?? store.volunteerProfiles[volIndex].location,
-        serviceArea: updates.serviceArea ?? store.volunteerProfiles[volIndex].serviceArea,
-        skills: Array.isArray(updates.skills) ? updates.skills : store.volunteerProfiles[volIndex].skills,
-        updatedAt: updated.updatedAt,
-      };
-    }
   }
 
   return getUserProfile(userId);

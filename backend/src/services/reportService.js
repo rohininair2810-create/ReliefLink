@@ -1,151 +1,265 @@
-const { store } = require('../models/store');
-const { createDisasterReportRecord } = require('../models/DisasterReport.model');
-const { createAssistanceRequestRecord } = require('../models/AssistanceRequest.model');
+const mongoose = require('mongoose');
+const { DisasterReport, AssistanceRequest, AuditLog } = require('../models');
+const {
+  createDisasterReportRecord,
+  INCIDENT_STATUSES,
+  SEVERITY_LEVELS,
+  VERIFICATION_STATUSES,
+} = require('../models/DisasterReport.model');
+const {
+  createAssistanceRequestRecord,
+  RESOURCE_CATEGORIES,
+  URGENCY_LEVELS,
+} = require('../models/AssistanceRequest.model');
 const { createAuditEntryRecord } = require('../models/Operations.model');
 const { createNotification } = require('./notificationService');
 const { ROLES } = require('../config/roles');
 const { generateId } = require('../utils/idGenerator');
+const { cleanDoc, cleanDocs } = require('../utils/modelHelpers');
 const ApiError = require('../utils/ApiError');
 
-function createReport(payload, user) {
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function pickCreateReportPayload(payload = {}) {
+  const locInput = payload.location || {};
+  const location = {
+    address: typeof locInput.address === 'string' ? locInput.address.trim() : '',
+    locality: typeof locInput.locality === 'string' ? locInput.locality.trim() : '',
+    landmark: typeof locInput.landmark === 'string' ? locInput.landmark.trim() : '',
+  };
+
+  if (typeof locInput.lat === 'number' && Number.isFinite(locInput.lat)) {
+    location.lat = locInput.lat;
+  }
+  if (typeof locInput.lng === 'number' && Number.isFinite(locInput.lng)) {
+    location.lng = locInput.lng;
+  }
+
+  const impactInput = payload.impactAssessment || {};
+  const situationIndicator = SEVERITY_LEVELS.includes(impactInput.situationIndicator)
+    ? impactInput.situationIndicator
+    : SEVERITY_LEVELS.includes(payload.priority)
+    ? payload.priority
+    : 'moderate';
+
+  const impactAssessment = {
+    lifeThreatening:
+      typeof impactInput.lifeThreatening === 'string'
+        ? impactInput.lifeThreatening.trim().slice(0, 40)
+        : '0',
+    injured:
+      typeof impactInput.injured === 'string'
+        ? impactInput.injured.trim().slice(0, 40)
+        : '0',
+    evacuation:
+      typeof impactInput.evacuation === 'string'
+        ? impactInput.evacuation.trim().slice(0, 40)
+        : '0',
+    situationIndicator,
+  };
+
+  const priority = SEVERITY_LEVELS.includes(payload.priority)
+    ? payload.priority
+    : situationIndicator;
+
+  const resources = Array.isArray(payload.resources)
+    ? payload.resources.slice(0, 20).map((r) => ({
+        category: RESOURCE_CATEGORIES.includes(r?.category) ? r.category : 'other',
+        itemName: typeof r?.itemName === 'string' ? r.itemName.trim().slice(0, 120) : '',
+        quantity: Number(r?.quantity ?? r?.requested ?? 1),
+        unit: typeof r?.unit === 'string' && r.unit.trim() ? r.unit.trim().slice(0, 30) : 'units',
+        urgency: URGENCY_LEVELS.includes(r?.urgency) ? r.urgency : 'immediately',
+        details: typeof r?.details === 'string' ? r.details.trim().slice(0, 300) : '',
+      }))
+    : [];
+
+  const evidence = Array.isArray(payload.evidence)
+    ? payload.evidence
+        .filter((e) => typeof e === 'string' && e.trim().length > 0)
+        .slice(0, 10)
+        .map((e) => e.trim().slice(0, 500))
+    : [];
+
+  return {
+    disasterType: payload.disasterType,
+    title: typeof payload.title === 'string' ? payload.title.trim().slice(0, 200) : '',
+    description:
+      typeof payload.description === 'string' ? payload.description.trim().slice(0, 2000) : '',
+    location,
+    impactAssessment,
+    priority,
+    resources,
+    evidence,
+  };
+}
+
+async function createReport(payload, user = null) {
+  const safePayload = pickCreateReportPayload(payload);
   const reportId = generateId('RL-INC');
   const now = new Date().toISOString();
 
-  const resources = Array.isArray(payload.resources)
-    ? payload.resources.map((r, idx) => {
-        const qty = Number(r.quantity ?? r.requested ?? 1);
-        const rrId = `RR-${Date.now()}-${idx}`;
-        const resourceObj = {
-          id: rrId,
+  const actorId = user ? user.id : null;
+  const actorName = user ? user.name : 'Guest Reporter';
+  const actorRole = user ? user.role : 'guest';
+
+  const assistanceDocs = [];
+  const resources = safePayload.resources.map((r) => {
+    const qty = Number(r.quantity);
+    const rrId = generateId('RR');
+    const resourceObj = {
+      id: rrId,
+      incidentId: reportId,
+      category: r.category,
+      itemName: r.itemName,
+      quantity: qty,
+      unit: r.unit,
+      urgency: r.urgency,
+      details: r.details,
+      requested: qty,
+      allocated: 0,
+      dispatched: 0,
+      delivered: 0,
+      status: 'submitted',
+    };
+
+    // Assistance requests remain an authenticated workflow
+    if (user && user.id) {
+      assistanceDocs.push(
+        createAssistanceRequestRecord({
+          id: generateId('REQ'),
           incidentId: reportId,
-          category: r.category || 'other',
-          itemName: r.itemName,
+          requestedBy: user.id,
+          category: resourceObj.category,
+          itemName: resourceObj.itemName,
           quantity: qty,
-          unit: r.unit || 'units',
-          urgency: r.urgency || 'immediately',
-          details: r.details || '',
-          requested: qty,
-          allocated: 0,
-          dispatched: 0,
-          delivered: 0,
+          unit: resourceObj.unit,
+          urgency: resourceObj.urgency,
+          location: `${safePayload.location.address}, ${safePayload.location.locality}`.trim(),
+          details: resourceObj.details,
           status: 'submitted',
-        };
+          createdAt: now,
+        })
+      );
+    }
 
-        // Also register as an AssistanceRequest entry so /api/requests stays in sync
-        store.assistanceRequests.unshift(
-          createAssistanceRequestRecord({
-            id: generateId('REQ'),
-            incidentId: reportId,
-            requestedBy: user.id,
-            category: resourceObj.category,
-            itemName: resourceObj.itemName,
-            quantity: qty,
-            unit: resourceObj.unit,
-            urgency: resourceObj.urgency,
-            location: `${payload.location?.address || ''}, ${payload.location?.locality || ''}`.trim(),
-            details: resourceObj.details,
-            status: 'submitted',
-            createdAt: now,
-          })
-        );
+    return resourceObj;
+  });
 
-        return resourceObj;
-      })
-    : [];
-
-  const locality = payload.location?.locality || 'Affected Zone';
-  const report = createDisasterReportRecord({
+  const locality = safePayload.location.locality || 'Affected Zone';
+  const reportData = createDisasterReportRecord({
     id: reportId,
-    disasterType: payload.disasterType,
+    disasterType: safePayload.disasterType,
     title:
-      payload.title?.trim() ||
-      `${(payload.disasterType || 'disaster').toUpperCase()} Emergency Report at ${locality}`,
-    description: payload.description || '',
-    location: payload.location,
-    impactAssessment: payload.impactAssessment,
-    reportedBy: user.id,
+      safePayload.title ||
+      `${(safePayload.disasterType || 'disaster').toUpperCase()} Emergency Report at ${locality}`,
+    description: safePayload.description,
+    location: safePayload.location,
+    impactAssessment: safePayload.impactAssessment,
+    reportedBy: actorId,
     submittedAt: now,
     updatedAt: now,
     status: 'submitted',
-    priority: payload.priority || payload.impactAssessment?.situationIndicator || 'moderate',
+    priority: safePayload.priority,
     verificationStatus: 'pending',
+    evidence: safePayload.evidence,
     resources,
     auditLog: [
       {
         id: generateId('AL'),
         action: 'Incident Reported',
-        actorId: user.id,
-        actorName: user.name,
-        actorRole: user.role,
+        actorId,
+        actorName,
+        actorRole,
         timestamp: now,
-        details: `Report submitted via ${user.role} portal`,
+        details: user
+          ? `Report submitted via ${user.role} portal`
+          : 'Report submitted via public emergency form',
       },
     ],
   });
 
-  store.disasterReports.unshift(report);
+  const session = await mongoose.startSession();
+  let createdReport;
+  try {
+    await session.withTransaction(async () => {
+      const [reportDoc] = await DisasterReport.create([reportData], { session });
+      createdReport = reportDoc;
 
-  store.auditLogs.unshift(
-    createAuditEntryRecord({
-      id: generateId('GLOG'),
-      action: 'Incident Created',
-      actorId: user.id,
-      actorName: user.name,
-      actorRole: user.role,
-      timestamp: now,
-      details: `Incident ${report.id} filed for ${report.location.locality}`,
-      entityId: report.id,
-      entityType: 'incident',
-    })
-  );
+      if (assistanceDocs.length > 0) {
+        await AssistanceRequest.insertMany(assistanceDocs, { session });
+      }
 
-  createNotification(
-    {
-      targetRole: ROLES.AUTHORITY,
-      title: `New ${report.priority.toUpperCase()} Disaster Report`,
-      message: `${report.title} (${report.location.locality}) submitted by ${user.name}.`,
-      type: 'alert',
-      priority: report.priority === 'critical' ? 'critical' : 'high',
-      entityId: report.id,
-      entityType: 'incident',
-    },
-    user
-  );
+      await AuditLog.create(
+        [
+          createAuditEntryRecord({
+            id: generateId('GLOG'),
+            action: 'Incident Created',
+            actorId,
+            actorName,
+            actorRole,
+            timestamp: now,
+            details: `Incident ${reportData.id} filed for ${reportData.location.locality}`,
+            entityId: reportData.id,
+            entityType: 'incident',
+          }),
+        ],
+        { session }
+      );
 
-  return report;
+      await createNotification(
+        {
+          targetRole: ROLES.AUTHORITY,
+          title: `New ${reportData.priority.toUpperCase()} Disaster Report`,
+          message: `${reportData.title} (${reportData.location.locality}) submitted by ${actorName}.`,
+          type: 'alert',
+          priority: reportData.priority === 'critical' ? 'critical' : 'high',
+          entityId: reportData.id,
+          entityType: 'incident',
+        },
+        user || { id: 'GUEST' },
+        session
+      );
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  return cleanDoc(createdReport);
 }
 
-function getReports(filters = {}, user) {
-  let reports = store.disasterReports;
+async function getReports(filters = {}, user) {
+  const query = {};
 
   if (user.role === ROLES.VICTIM) {
-    reports = reports.filter((r) => r.reportedBy === user.id);
+    query.reportedBy = user.id;
   }
 
   if (filters.severity && filters.severity !== 'all') {
-    reports = reports.filter((r) => r.priority === filters.severity);
+    query.priority = filters.severity;
   }
   if (filters.verificationStatus && filters.verificationStatus !== 'all') {
-    reports = reports.filter((r) => r.verificationStatus === filters.verificationStatus);
+    query.verificationStatus = filters.verificationStatus;
   }
   if (filters.status && filters.status !== 'all') {
-    reports = reports.filter((r) => r.status === filters.status);
+    query.status = filters.status;
   }
   if (filters.search) {
-    const q = filters.search.toLowerCase();
-    reports = reports.filter(
-      (r) =>
-        r.id.toLowerCase().includes(q) ||
-        r.title.toLowerCase().includes(q) ||
-        r.location.locality.toLowerCase().includes(q)
-    );
+    const safeRegex = new RegExp(escapeRegex(String(filters.search)), 'i');
+    query.$or = [
+      { id: safeRegex },
+      { title: safeRegex },
+      { 'location.locality': safeRegex },
+    ];
   }
 
-  return reports;
+  const docs = await DisasterReport.find(query).sort({ submittedAt: -1 }).lean();
+  return cleanDocs(docs);
 }
 
-function getReportById(id, user) {
-  const report = store.disasterReports.find((r) => r.id === id);
+async function getReportById(id, user) {
+  const report = await DisasterReport.findOne({ id }).lean();
   if (!report) {
     throw new ApiError(404, `Disaster report '${id}' not found.`);
   }
@@ -154,16 +268,15 @@ function getReportById(id, user) {
     throw new ApiError(403, 'You are not authorized to view another user’s disaster report.');
   }
 
-  return report;
+  return cleanDoc(report);
 }
 
-function updateReport(id, updates, user) {
-  const idx = store.disasterReports.findIndex((r) => r.id === id);
-  if (idx === -1) {
+async function updateReport(id, updates, user) {
+  const existing = await DisasterReport.findOne({ id }).lean();
+  if (!existing) {
     throw new ApiError(404, `Disaster report '${id}' not found.`);
   }
 
-  const existing = store.disasterReports[idx];
   const now = new Date().toISOString();
 
   if (user.role === ROLES.VICTIM) {
@@ -173,60 +286,102 @@ function updateReport(id, updates, user) {
     if (existing.verificationStatus === 'verified') {
       throw new ApiError(403, 'Verified reports can only be modified by authorities.');
     }
-    const updated = {
-      ...existing,
-      title: updates.title ?? existing.title,
-      description: updates.description ?? existing.description,
-      location: updates.location ? { ...existing.location, ...updates.location } : existing.location,
-      updatedAt: now,
-    };
-    store.disasterReports[idx] = updated;
-    return updated;
+
+    const victimPatch = { updatedAt: now };
+    if (typeof updates.title === 'string' && updates.title.trim()) {
+      victimPatch.title = updates.title.trim().slice(0, 200);
+    }
+    if (typeof updates.description === 'string') {
+      victimPatch.description = updates.description.trim().slice(0, 2000);
+    }
+    if (updates.location && typeof updates.location === 'object') {
+      const nextLoc = { ...existing.location };
+      if (typeof updates.location.address === 'string' && updates.location.address.trim()) {
+        nextLoc.address = updates.location.address.trim();
+      }
+      if (typeof updates.location.locality === 'string' && updates.location.locality.trim()) {
+        nextLoc.locality = updates.location.locality.trim();
+      }
+      if (typeof updates.location.landmark === 'string') {
+        nextLoc.landmark = updates.location.landmark.trim();
+      }
+      if (typeof updates.location.lat === 'number' && Number.isFinite(updates.location.lat)) {
+        nextLoc.lat = updates.location.lat;
+      }
+      if (typeof updates.location.lng === 'number' && Number.isFinite(updates.location.lng)) {
+        nextLoc.lng = updates.location.lng;
+      }
+      victimPatch.location = nextLoc;
+    }
+
+    const updated = await DisasterReport.findOneAndUpdate(
+      { id },
+      { $set: victimPatch },
+      { returnDocument: 'after' }
+    ).lean();
+    return cleanDoc(updated);
   }
 
   if (user.role !== ROLES.AUTHORITY) {
     throw new ApiError(403, 'Only authorities can triage or update disaster reports.');
   }
 
-  const updated = {
-    ...existing,
-    ...(updates.status ? { status: updates.status } : {}),
-    ...(updates.priority ? { priority: updates.priority } : {}),
-    ...(updates.verificationStatus ? { verificationStatus: updates.verificationStatus } : {}),
-    ...(updates.assignedTeam !== undefined ? { assignedTeam: updates.assignedTeam } : {}),
-    ...(updates.resources ? { resources: updates.resources } : {}),
-    updatedAt: now,
-  };
+  if (updates.status && !INCIDENT_STATUSES.includes(updates.status)) {
+    throw new ApiError(400, `Invalid incident status '${updates.status}'.`);
+  }
+  if (updates.priority && !SEVERITY_LEVELS.includes(updates.priority)) {
+    throw new ApiError(400, `Invalid priority '${updates.priority}'.`);
+  }
+  if (updates.verificationStatus && !VERIFICATION_STATUSES.includes(updates.verificationStatus)) {
+    throw new ApiError(400, `Invalid verificationStatus '${updates.verificationStatus}'.`);
+  }
 
+  let nextStatus = updates.status || existing.status;
   if (updates.verificationStatus === 'verified' && !updates.status && existing.status === 'submitted') {
-    updated.status = 'verified';
+    nextStatus = 'verified';
   }
   if (updates.verificationStatus === 'rejected' && !updates.status) {
-    updated.status = 'rejected';
+    nextStatus = 'rejected';
   }
 
+  const nextVerification = updates.verificationStatus || existing.verificationStatus;
   const actionLabel = updates.verificationStatus
     ? `Verification: ${updates.verificationStatus.toUpperCase()}`
     : updates.assignedTeam
     ? `Volunteer Unit Deployed: ${updates.assignedTeam}`
-    : `Report Updated (${updated.status})`;
+    : `Report Updated (${nextStatus})`;
 
-  updated.auditLog = [
-    ...(existing.auditLog || []),
+  const auditItem = {
+    id: generateId('AL'),
+    action: actionLabel,
+    actorId: user.id,
+    actorName: user.name,
+    actorRole: user.role,
+    timestamp: now,
+    details:
+      updates.details ||
+      `Status: ${nextStatus}, Verification: ${nextVerification}`,
+  };
+
+  const setPatch = {
+    status: nextStatus,
+    updatedAt: now,
+  };
+  if (updates.priority) setPatch.priority = updates.priority;
+  if (updates.verificationStatus) setPatch.verificationStatus = updates.verificationStatus;
+  if (updates.assignedTeam !== undefined) setPatch.assignedTeam = updates.assignedTeam;
+  if (Array.isArray(updates.resources)) setPatch.resources = updates.resources;
+
+  const updated = await DisasterReport.findOneAndUpdate(
+    { id },
     {
-      id: generateId('AL'),
-      action: actionLabel,
-      actorId: user.id,
-      actorName: user.name,
-      actorRole: user.role,
-      timestamp: now,
-      details: updates.details || `Status: ${updated.status}, Verification: ${updated.verificationStatus}`,
+      $set: setPatch,
+      $push: { auditLog: auditItem },
     },
-  ];
+    { returnDocument: 'after' }
+  ).lean();
 
-  store.disasterReports[idx] = updated;
-
-  store.auditLogs.unshift(
+  await AuditLog.create(
     createAuditEntryRecord({
       id: generateId('GLOG'),
       action: actionLabel,
@@ -240,29 +395,27 @@ function updateReport(id, updates, user) {
     })
   );
 
-  createNotification(
-    {
-      recipientId: existing.reportedBy,
-      targetRole: ROLES.VICTIM,
-      title: `Incident ${id} Status Updated`,
-      message: `Your emergency report "${existing.title}" is now ${updated.status.replace(/_/g, ' ')}.`,
-      type: 'request',
-      priority: 'high',
-      entityId: id,
-      entityType: 'incident',
-    },
-    user
-  );
-
-  return updated;
-}
-
-function addReportNote(id, noteText, user) {
-  const idx = store.disasterReports.findIndex((r) => r.id === id);
-  if (idx === -1) {
-    throw new ApiError(404, `Disaster report '${id}' not found.`);
+  // Only notify the reporting victim if this was a signed-in submission (never broadcast to all victims)
+  if (existing.reportedBy) {
+    await createNotification(
+      {
+        recipientId: existing.reportedBy,
+        targetRole: ROLES.VICTIM,
+        title: `Incident ${id} Status Updated`,
+        message: `Your emergency report "${existing.title}" is now ${nextStatus.replace(/_/g, ' ')}.`,
+        type: 'request',
+        priority: 'high',
+        entityId: id,
+        entityType: 'incident',
+      },
+      user
+    );
   }
 
+  return cleanDoc(updated);
+}
+
+async function addReportNote(id, noteText, user) {
   const now = new Date().toISOString();
   const noteObj = {
     id: generateId('NOTE'),
@@ -272,30 +425,33 @@ function addReportNote(id, noteText, user) {
     createdAt: now,
   };
 
-  const existing = store.disasterReports[idx];
-  const updated = {
-    ...existing,
-    notes: [...(existing.notes || []), noteObj],
-    updatedAt: now,
-  };
-  store.disasterReports[idx] = updated;
+  const updated = await DisasterReport.findOneAndUpdate(
+    { id },
+    {
+      $push: { notes: noteObj },
+      $set: { updatedAt: now },
+    },
+    { returnDocument: 'after' }
+  ).lean();
 
-  return updated;
+  if (!updated) {
+    throw new ApiError(404, `Disaster report '${id}' not found.`);
+  }
+
+  return cleanDoc(updated);
 }
 
-function deleteReport(id, user) {
+async function deleteReport(id, user) {
   if (user.role !== ROLES.AUTHORITY) {
     throw new ApiError(403, 'Only authorized authority personnel can delete disaster reports.');
   }
 
-  const idx = store.disasterReports.findIndex((r) => r.id === id);
-  if (idx === -1) {
+  const removed = await DisasterReport.findOneAndDelete({ id }).lean();
+  if (!removed) {
     throw new ApiError(404, `Disaster report '${id}' not found.`);
   }
 
-  const [removed] = store.disasterReports.splice(idx, 1);
-
-  store.auditLogs.unshift(
+  await AuditLog.create(
     createAuditEntryRecord({
       id: generateId('GLOG'),
       action: 'Incident Deleted',
@@ -308,10 +464,11 @@ function deleteReport(id, user) {
     })
   );
 
-  return removed;
+  return cleanDoc(removed);
 }
 
 module.exports = {
+  pickCreateReportPayload,
   createReport,
   getReports,
   getReportById,

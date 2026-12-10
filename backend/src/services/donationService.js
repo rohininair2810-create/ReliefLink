@@ -1,12 +1,20 @@
-const { store } = require('../models/store');
-const { createDonationRecord, DONATION_STATUSES } = require('../models/Donation.model');
-const { createInventoryRecord, createAuditEntryRecord } = require('../models/Operations.model');
+const mongoose = require('mongoose');
+const { Donation, Inventory, AuditLog } = require('../models');
+const {
+  createDonationRecord,
+  DONATION_STATUSES,
+} = require('../models/Donation.model');
+const {
+  createInventoryRecord,
+  createAuditEntryRecord,
+} = require('../models/Operations.model');
 const { createNotification } = require('./notificationService');
 const { ROLES } = require('../config/roles');
 const { generateId } = require('../utils/idGenerator');
+const { cleanDoc, cleanDocs } = require('../utils/modelHelpers');
 const ApiError = require('../utils/ApiError');
 
-function createDonation(payload, user) {
+async function createDonation(payload, user) {
   const now = new Date().toISOString();
   const donationId = generateId('DON');
 
@@ -26,7 +34,7 @@ function createDonation(payload, user) {
         }))
       : undefined;
 
-  const donation = createDonationRecord({
+  const donationData = createDonationRecord({
     id: donationId,
     donorId: user.id,
     donorName: payload.donorName || user.organisation || user.name,
@@ -42,73 +50,95 @@ function createDonation(payload, user) {
     items,
   });
 
-  store.donations.unshift(donation);
+  const session = await mongoose.startSession();
+  let created;
+  try {
+    await session.withTransaction(async () => {
+      const [doc] = await Donation.create([donationData], { session });
+      created = doc;
 
-  store.auditLogs.unshift(
-    createAuditEntryRecord({
-      id: generateId('GLOG'),
-      action: 'Donation Pledged',
-      actorId: user.id,
-      actorName: user.name,
-      actorRole: user.role,
-      timestamp: now,
-      details: `Donation ${donation.id} registered (${donation.type}). Zone: ${donation.preferredZone}`,
-      entityId: donation.id,
-      entityType: 'donation',
-    })
-  );
+      await AuditLog.create(
+        [
+          createAuditEntryRecord({
+            id: generateId('GLOG'),
+            action: 'Donation Pledged',
+            actorId: user.id,
+            actorName: user.name,
+            actorRole: user.role,
+            timestamp: now,
+            details: `Donation ${donationData.id} registered (${donationData.type}). Zone: ${donationData.preferredZone}`,
+            entityId: donationData.id,
+            entityType: 'donation',
+          }),
+        ],
+        { session }
+      );
 
-  createNotification(
-    {
-      targetRole: ROLES.AUTHORITY,
-      title: `New ${donation.type} Donation Received`,
-      message: `${donation.donorName} pledged ${
-        donation.type === 'monetary'
-          ? `₹${Number(donation.amount).toLocaleString()}`
-          : `${donation.items?.[0]?.quantity || ''} ${donation.items?.[0]?.name || 'supplies'}`
-      }.`,
-      type: 'donation',
-      priority: 'medium',
-      entityId: donation.id,
-      entityType: 'donation',
-    },
-    user
-  );
+      await createNotification(
+        {
+          targetRole: ROLES.AUTHORITY,
+          title: `New ${donationData.type} Donation Received`,
+          message: `${donationData.donorName} pledged ${
+            donationData.type === 'monetary'
+              ? `₹${Number(donationData.amount).toLocaleString()}`
+              : `${donationData.items?.[0]?.quantity || ''} ${donationData.items?.[0]?.name || 'supplies'}`
+          }.`,
+          type: 'donation',
+          priority: 'medium',
+          entityId: donationData.id,
+          entityType: 'donation',
+        },
+        user,
+        session
+      );
+    });
+  } finally {
+    await session.endSession();
+  }
 
-  return donation;
+  return cleanDoc(created);
 }
 
-function getDonations(filters = {}, user) {
-  let list = store.donations;
+async function getDonations(filters = {}, user) {
+  const query = {};
   if (user.role === ROLES.DONOR) {
-    list = list.filter((d) => d.donorId === user.id);
+    query.donorId = user.id;
   }
   if (filters.type && filters.type !== 'all') {
-    list = list.filter((d) => d.type === filters.type);
+    query.type = filters.type;
   }
   if (filters.status && filters.status !== 'all') {
-    list = list.filter((d) => d.status === filters.status);
+    query.status = filters.status;
   }
-  return list;
+
+  const docs = await Donation.find(query).sort({ submittedAt: -1 }).lean();
+  return cleanDocs(docs);
 }
 
-function getDonationById(id, user) {
-  const donation = store.donations.find((d) => d.id === id);
+async function getDonationById(id, user) {
+  const donation = await Donation.findOne({ id }).lean();
   if (!donation) {
     throw new ApiError(404, `Donation '${id}' not found.`);
   }
   if (user.role === ROLES.DONOR && donation.donorId !== user.id) {
     throw new ApiError(403, 'You are not authorized to view another donor’s record.');
   }
-  return donation;
+  return cleanDoc(donation);
 }
 
-function trackDonation(id, user) {
-  const donation = getDonationById(id, user);
+async function trackDonation(id, user) {
+  const donation = await getDonationById(id, user);
   const steps =
     donation.type === 'monetary'
       ? ['registered', 'allocated', 'distributed']
-      : ['registered', 'received', 'inspected', 'added_to_inventory', 'allocated', 'distributed'];
+      : [
+          'registered',
+          'received',
+          'inspected',
+          'added_to_inventory',
+          'allocated',
+          'distributed',
+        ];
 
   const currentStepIndex = Math.max(0, steps.indexOf(donation.status));
   return {
@@ -121,13 +151,7 @@ function trackDonation(id, user) {
   };
 }
 
-function updateDonationStatus(id, payload, user) {
-  const idx = store.donations.findIndex((d) => d.id === id);
-  if (idx === -1) {
-    throw new ApiError(404, `Donation '${id}' not found.`);
-  }
-
-  const existing = store.donations[idx];
+async function updateDonationStatus(id, payload, user) {
   const approved = payload.approved;
   let nextStatus = payload.status;
 
@@ -140,77 +164,116 @@ function updateDonationStatus(id, payload, user) {
   }
 
   const now = new Date().toISOString();
-  const updated = {
-    ...existing,
-    status: nextStatus,
-    updatedAt: now,
-    items: existing.items
-      ? existing.items.map((it) => ({
-          ...it,
-          inspectionStatus:
-            approved !== undefined
-              ? approved
-                ? 'accepted'
-                : 'rejected'
-              : it.inspectionStatus,
-          inspectionNotes: payload.inspectionNotes || it.inspectionNotes,
-        }))
-      : undefined,
-  };
-
-  store.donations[idx] = updated;
-
+  const session = await mongoose.startSession();
+  let updatedDonation;
   let createdInventoryItems = [];
-  if (nextStatus === 'added_to_inventory' && Array.isArray(updated.items)) {
-    createdInventoryItems = updated.items.map((it) => {
-      const invItem = createInventoryRecord({
-        id: generateId('INV'),
-        name: it.name,
-        category: it.category,
-        totalStock: it.quantity,
-        reservedStock: 0,
-        availableStock: it.quantity,
-        requiredStock: it.quantity,
-        warehouse: it.location || 'Central Warehouse – Thane',
-        condition: 'good',
-        inspectionStatus: 'inspected',
-        unit: it.unit,
-        lastUpdated: now,
-      });
-      store.inventory.unshift(invItem);
-      return invItem;
+
+  try {
+    await session.withTransaction(async () => {
+      const existing = await Donation.findOne({ id }).session(session).lean();
+      if (!existing) {
+        throw new ApiError(404, `Donation '${id}' not found.`);
+      }
+
+      // Guard against duplicate inspection/stock creation retries
+      if (
+        approved !== undefined &&
+        (existing.status === 'added_to_inventory' || existing.status === 'rejected')
+      ) {
+        throw new ApiError(
+          409,
+          `Donation '${id}' has already been ${existing.status.replace(/_/g, ' ')}.`
+        );
+      }
+
+      const nextItems = Array.isArray(existing.items)
+        ? existing.items.map((it) => ({
+            ...it,
+            inspectionStatus:
+              approved !== undefined
+                ? approved
+                  ? 'accepted'
+                  : 'rejected'
+                : it.inspectionStatus,
+            inspectionNotes: payload.inspectionNotes || it.inspectionNotes,
+          }))
+        : undefined;
+
+      const setUpdate = {
+        status: nextStatus,
+        updatedAt: now,
+      };
+      if (nextItems !== undefined) {
+        setUpdate.items = nextItems;
+      }
+
+      updatedDonation = await Donation.findOneAndUpdate(
+        { id },
+        { $set: setUpdate },
+        { returnDocument: 'after', session }
+      ).lean();
+
+      if (nextStatus === 'added_to_inventory' && Array.isArray(updatedDonation.items)) {
+        const invRecords = updatedDonation.items.map((it) =>
+          createInventoryRecord({
+            id: generateId('INV'),
+            name: it.name,
+            category: it.category,
+            totalStock: it.quantity,
+            reservedStock: 0,
+            availableStock: it.quantity,
+            requiredStock: it.quantity,
+            warehouse: it.location || 'Central Warehouse – Thane',
+            condition: 'good',
+            inspectionStatus: 'inspected',
+            unit: it.unit,
+            lastUpdated: now,
+          })
+        );
+        const inserted = await Inventory.insertMany(invRecords, { session });
+        createdInventoryItems = cleanDocs(inserted);
+      }
+
+      await AuditLog.create(
+        [
+          createAuditEntryRecord({
+            id: generateId('GLOG'),
+            action: `Donation ${nextStatus.replace(/_/g, ' ').toUpperCase()}`,
+            actorId: user.id,
+            actorName: user.name,
+            actorRole: user.role,
+            timestamp: now,
+            details: `Donation ${id} updated to ${nextStatus}`,
+            entityId: id,
+            entityType: 'donation',
+          }),
+        ],
+        { session }
+      );
+
+      await createNotification(
+        {
+          recipientId: existing.donorId,
+          targetRole: ROLES.DONOR,
+          title: `Donation ${id} Update`,
+          message: `Your contribution ${id} is now ${nextStatus.replace(/_/g, ' ')}.`,
+          type: 'donation',
+          priority: 'medium',
+          entityId: id,
+          entityType: 'donation',
+        },
+        user,
+        session
+      );
     });
+  } finally {
+    await session.endSession();
   }
 
-  store.auditLogs.unshift(
-    createAuditEntryRecord({
-      id: generateId('GLOG'),
-      action: `Donation ${nextStatus.replace(/_/g, ' ').toUpperCase()}`,
-      actorId: user.id,
-      actorName: user.name,
-      actorRole: user.role,
-      timestamp: now,
-      details: `Donation ${id} updated to ${nextStatus}`,
-      entityId: id,
-      entityType: 'donation',
-    })
-  );
-
-  createNotification(
-    {
-      recipientId: existing.donorId,
-      targetRole: ROLES.DONOR,
-      title: `Donation ${id} Update`,
-      message: `Your contribution ${id} is now ${nextStatus.replace(/_/g, ' ')}.`,
-      type: 'donation',
-      priority: 'medium',
-      entityId: id,
-      entityType: 'donation',
-    },
-    user
-  );
-
-  return { donation: updated, addedInventory: createdInventoryItems };
+  return {
+    donation: cleanDoc(updatedDonation),
+    addedInventory: createdInventoryItems,
+  };
 }
 
 module.exports = {

@@ -1,8 +1,7 @@
+const mongoose = require('mongoose');
 const { ALL_ROLES } = require('../config/roles');
+const { applyCleanJsonTransform } = require('../utils/modelHelpers');
 
-/**
- * Future Mongoose Schema Blueprint for Phase 2 (MongoDB Atlas).
- */
 const userSchemaDefinition = {
   id: { type: String, required: true, unique: true, index: true },
   name: { type: String, required: true, trim: true },
@@ -18,6 +17,12 @@ const userSchemaDefinition = {
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now },
 };
+
+const userSchema = applyCleanJsonTransform(
+  new mongoose.Schema(userSchemaDefinition, { collection: 'users' })
+);
+
+const User = mongoose.models.User || mongoose.model('User', userSchema);
 
 function createUserRecord(data) {
   const now = new Date().toISOString();
@@ -40,11 +45,17 @@ function createUserRecord(data) {
 
 function sanitizeUser(user) {
   if (!user) return null;
-  const { passwordHash: _passwordHash, ...safe } = user;
-  return safe;
+  const plain = typeof user.toJSON === 'function' ? user.toJSON() : { ...user };
+  delete plain._id;
+  delete plain.__v;
+  delete plain.passwordHash;
+  if (plain.createdAt instanceof Date) plain.createdAt = plain.createdAt.toISOString();
+  if (plain.updatedAt instanceof Date) plain.updatedAt = plain.updatedAt.toISOString();
+  return plain;
 }
 
 module.exports = {
+  User,
   userSchemaDefinition,
   createUserRecord,
   sanitizeUser,

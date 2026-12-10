@@ -2,7 +2,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const notificationService = require('../services/notificationService');
 
 const createNotification = asyncHandler(async (req, res) => {
-  const notification = notificationService.createNotification(req.body, req.user);
+  const notification = await notificationService.createNotification(req.body, req.user);
   res.status(201).json({
     success: true,
     message: 'Notification created.',
@@ -11,7 +11,7 @@ const createNotification = asyncHandler(async (req, res) => {
 });
 
 const getNotifications = asyncHandler(async (req, res) => {
-  const notifications = notificationService.getNotificationsForUser(req.user, req.query);
+  const notifications = await notificationService.getNotificationsForUser(req.user, req.query);
   res.status(200).json({
     success: true,
     count: notifications.length,
@@ -20,7 +20,10 @@ const getNotifications = asyncHandler(async (req, res) => {
 });
 
 const markAsRead = asyncHandler(async (req, res) => {
-  const notification = notificationService.markNotificationAsRead(req.params.id, req.user);
+  const notification = await notificationService.markNotificationAsRead(
+    req.params.id,
+    req.user
+  );
   res.status(200).json({
     success: true,
     message: 'Notification marked as read.',
@@ -29,7 +32,7 @@ const markAsRead = asyncHandler(async (req, res) => {
 });
 
 const markAllAsRead = asyncHandler(async (req, res) => {
-  const result = notificationService.markAllNotificationsAsRead(req.user);
+  const result = await notificationService.markAllNotificationsAsRead(req.user);
   res.status(200).json({
     success: true,
     message: 'All notifications marked as read.',

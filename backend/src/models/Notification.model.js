@@ -1,14 +1,26 @@
-/**
- * Future Mongoose Schema Blueprint for Notifications collection (Phase 2).
- */
+const mongoose = require('mongoose');
+const { applyCleanJsonTransform } = require('../utils/modelHelpers');
+
 const notificationSchemaDefinition = {
   id: { type: String, required: true, unique: true, index: true },
-  recipientId: { type: String, index: true }, // Optional specific user ID
-  targetRole: { type: String, enum: ['victim', 'volunteer', 'authority', 'donor', 'all'], default: 'all' },
+  recipientId: { type: String, default: null, index: true },
+  targetRole: {
+    type: String,
+    enum: ['victim', 'volunteer', 'authority', 'donor', 'all'],
+    default: 'all',
+  },
   title: { type: String, required: true },
   message: { type: String, required: true },
-  type: { type: String, enum: ['info', 'alert', 'assignment', 'donation', 'request'], default: 'info' },
-  priority: { type: String, enum: ['low', 'medium', 'high', 'critical'], default: 'medium' },
+  type: {
+    type: String,
+    enum: ['info', 'alert', 'assignment', 'donation', 'request'],
+    default: 'info',
+  },
+  priority: {
+    type: String,
+    enum: ['low', 'medium', 'high', 'critical'],
+    default: 'medium',
+  },
   read: { type: Boolean, default: false },
   readBy: { type: [String], default: [] },
   entityId: { type: String },
@@ -16,6 +28,13 @@ const notificationSchemaDefinition = {
   createdBy: { type: String },
   createdAt: { type: Date, default: Date.now },
 };
+
+const notificationSchema = applyCleanJsonTransform(
+  new mongoose.Schema(notificationSchemaDefinition, { collection: 'notifications' })
+);
+
+const Notification =
+  mongoose.models.Notification || mongoose.model('Notification', notificationSchema);
 
 function createNotificationRecord(data) {
   const now = new Date().toISOString();
@@ -37,6 +56,7 @@ function createNotificationRecord(data) {
 }
 
 module.exports = {
+  Notification,
   notificationSchemaDefinition,
   createNotificationRecord,
 };

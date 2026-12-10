@@ -2,7 +2,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const requestService = require('../services/requestService');
 
 const createRequest = asyncHandler(async (req, res) => {
-  const request = requestService.createAssistanceRequest(req.body, req.user);
+  const request = await requestService.createAssistanceRequest(req.body, req.user);
   res.status(201).json({
     success: true,
     message: 'Assistance request created successfully.',
@@ -11,7 +11,7 @@ const createRequest = asyncHandler(async (req, res) => {
 });
 
 const getRequests = asyncHandler(async (req, res) => {
-  const requests = requestService.getAssistanceRequests(req.query, req.user);
+  const requests = await requestService.getAssistanceRequests(req.query, req.user);
   res.status(200).json({
     success: true,
     count: requests.length,
@@ -20,7 +20,7 @@ const getRequests = asyncHandler(async (req, res) => {
 });
 
 const getRequestById = asyncHandler(async (req, res) => {
-  const request = requestService.getAssistanceRequestById(req.params.id, req.user);
+  const request = await requestService.getAssistanceRequestById(req.params.id, req.user);
   res.status(200).json({
     success: true,
     data: request,
@@ -28,7 +28,11 @@ const getRequestById = asyncHandler(async (req, res) => {
 });
 
 const updateRequestStatus = asyncHandler(async (req, res) => {
-  const updated = requestService.updateAssistanceRequestStatus(req.params.id, req.body, req.user);
+  const updated = await requestService.updateAssistanceRequestStatus(
+    req.params.id,
+    req.body,
+    req.user
+  );
   res.status(200).json({
     success: true,
     message: 'Assistance request status updated.',
@@ -37,7 +41,7 @@ const updateRequestStatus = asyncHandler(async (req, res) => {
 });
 
 const trackRequest = asyncHandler(async (req, res) => {
-  const tracking = requestService.trackAssistanceRequest(req.params.id, req.user);
+  const tracking = await requestService.trackAssistanceRequest(req.params.id, req.user);
   res.status(200).json({
     success: true,
     data: tracking,

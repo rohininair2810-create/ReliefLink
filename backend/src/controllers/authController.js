@@ -20,7 +20,7 @@ const login = asyncHandler(async (req, res) => {
 });
 
 const getMe = asyncHandler(async (req, res) => {
-  const user = authService.getAuthenticatedUser(req.user.id);
+  const user = await authService.getAuthenticatedUser(req.user.id);
   res.status(200).json({
     success: true,
     data: { user },

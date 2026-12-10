@@ -1,20 +1,25 @@
-const { store } = require('../models/store');
+const { VolunteerProfile, Assignment, AuditLog } = require('../models');
 const { createVolunteerProfileRecord } = require('../models/VolunteerProfile.model');
 const { createAuditEntryRecord } = require('../models/Operations.model');
 const { ROLES } = require('../config/roles');
 const { generateId } = require('../utils/idGenerator');
+const { cleanDoc, cleanDocs } = require('../utils/modelHelpers');
 const ApiError = require('../utils/ApiError');
 
-function registerVolunteerProfile(payload, user) {
-  const existing = store.volunteerProfiles.find(
-    (v) => v.userId === user.id || v.email === user.email
-  );
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+async function registerVolunteerProfile(payload, user) {
+  const existing = await VolunteerProfile.findOne({
+    $or: [{ userId: user.id }, { email: user.email.toLowerCase() }],
+  }).lean();
+
   if (existing) {
-    // Update existing profile instead of duplicating
     return updateVolunteerProfile(existing.id, payload, user);
   }
 
-  const profile = createVolunteerProfileRecord({
+  const profileData = createVolunteerProfileRecord({
     id: user.id,
     userId: user.id,
     name: payload.name || user.name,
@@ -30,85 +35,101 @@ function registerVolunteerProfile(payload, user) {
     experience: payload.experience,
   });
 
-  store.volunteerProfiles.push(profile);
-  return profile;
+  const created = await VolunteerProfile.create(profileData);
+  return cleanDoc(created);
 }
 
-function getVolunteerProfiles(filters = {}, user) {
-  let list = store.volunteerProfiles;
+async function getVolunteerProfiles(filters = {}, user) {
+  const query = {};
+
+  if (user.role === ROLES.VOLUNTEER) {
+    query.$or = [
+      { userId: user.id },
+      { id: user.id },
+      { email: user.email.toLowerCase() },
+    ];
+  }
 
   if (filters.search) {
-    const q = filters.search.toLowerCase();
-    list = list.filter(
-      (v) =>
-        v.name.toLowerCase().includes(q) ||
-        v.serviceArea.toLowerCase().includes(q) ||
-        v.location.toLowerCase().includes(q)
-    );
+    const safeRegex = new RegExp(escapeRegex(String(filters.search)), 'i');
+    const searchClause = [
+      { name: safeRegex },
+      { serviceArea: safeRegex },
+      { location: safeRegex },
+    ];
+    if (query.$or) {
+      query.$and = [{ $or: query.$or }, { $or: searchClause }];
+      delete query.$or;
+    } else {
+      query.$or = searchClause;
+    }
   }
+
   if (filters.skill && filters.skill !== 'all') {
-    const sk = filters.skill.toLowerCase();
-    list = list.filter((v) => v.skills.some((s) => s.toLowerCase().includes(sk)));
+    query.skills = new RegExp(escapeRegex(String(filters.skill)), 'i');
   }
+
   if (filters.available === 'true') {
-    list = list.filter((v) => v.availability === true);
+    query.availability = true;
   }
 
-  // Volunteers see their own full profile; authorities see all
-  if (user.role === ROLES.VOLUNTEER) {
-    return list.filter((v) => v.userId === user.id || v.id === user.id || v.email === user.email);
-  }
-
-  return list;
+  const docs = await VolunteerProfile.find(query).sort({ createdAt: -1 }).lean();
+  return cleanDocs(docs);
 }
 
-function getVolunteerById(id, user) {
-  const vol = store.volunteerProfiles.find((v) => v.id === id || v.userId === id);
+async function getVolunteerById(id, user) {
+  const vol = await VolunteerProfile.findOne({
+    $or: [{ id }, { userId: id }],
+  }).lean();
+
   if (!vol) {
     throw new ApiError(404, `Volunteer profile '${id}' not found.`);
   }
   if (user.role === ROLES.VOLUNTEER && vol.userId !== user.id && vol.id !== user.id) {
     throw new ApiError(403, 'You can only view your own volunteer profile.');
   }
-  return vol;
+  return cleanDoc(vol);
 }
 
-function updateVolunteerProfile(id, payload, user) {
-  const idx = store.volunteerProfiles.findIndex((v) => v.id === id || v.userId === id);
-  if (idx === -1) {
+async function updateVolunteerProfile(id, payload, user) {
+  const existing = await VolunteerProfile.findOne({
+    $or: [{ id }, { userId: id }],
+  }).lean();
+
+  if (!existing) {
     throw new ApiError(404, `Volunteer profile '${id}' not found.`);
   }
-
-  const existing = store.volunteerProfiles[idx];
   if (user.role === ROLES.VOLUNTEER && existing.userId !== user.id && existing.id !== user.id) {
     throw new ApiError(403, 'You can only update your own volunteer profile.');
   }
 
-  const updated = {
-    ...existing,
-    skills: Array.isArray(payload.skills) ? payload.skills : existing.skills,
-    serviceArea: payload.serviceArea ?? existing.serviceArea,
-    location: payload.location ?? existing.location,
-    transport: payload.transport !== undefined ? Boolean(payload.transport) : existing.transport,
-    languages: Array.isArray(payload.languages) ? payload.languages : existing.languages,
-    maxDistance: payload.maxDistance !== undefined ? Number(payload.maxDistance) : existing.maxDistance,
-    experience: payload.experience ?? existing.experience,
-    availability:
-      payload.availability !== undefined ? Boolean(payload.availability) : existing.availability,
-    updatedAt: new Date().toISOString(),
-  };
+  const patch = { updatedAt: new Date().toISOString() };
+  if (Array.isArray(payload.skills)) patch.skills = payload.skills;
+  if (payload.serviceArea !== undefined) patch.serviceArea = payload.serviceArea;
+  if (payload.location !== undefined) patch.location = payload.location;
+  if (payload.transport !== undefined) patch.transport = Boolean(payload.transport);
+  if (Array.isArray(payload.languages)) patch.languages = payload.languages;
+  if (payload.maxDistance !== undefined) patch.maxDistance = Number(payload.maxDistance);
+  if (payload.experience !== undefined) patch.experience = payload.experience;
+  if (payload.availability !== undefined) patch.availability = Boolean(payload.availability);
 
-  store.volunteerProfiles[idx] = updated;
-  return updated;
+  const updated = await VolunteerProfile.findOneAndUpdate(
+    { id: existing.id },
+    { $set: patch },
+    { returnDocument: 'after' }
+  ).lean();
+
+  return cleanDoc(updated);
 }
 
-function updateVolunteerAvailability(id, availability, user) {
-  const idx = store.volunteerProfiles.findIndex((v) => v.id === id || v.userId === id);
-  if (idx === -1) {
+async function updateVolunteerAvailability(id, availability, user) {
+  const existing = await VolunteerProfile.findOne({
+    $or: [{ id }, { userId: id }],
+  }).lean();
+
+  if (!existing) {
     throw new ApiError(404, `Volunteer profile '${id}' not found.`);
   }
-
-  const existing = store.volunteerProfiles[idx];
   if (user.role === ROLES.VOLUNTEER && existing.userId !== user.id && existing.id !== user.id) {
     throw new ApiError(403, 'You can only update your own availability.');
   }
@@ -116,14 +137,18 @@ function updateVolunteerAvailability(id, availability, user) {
   const nextAvailability =
     typeof availability === 'boolean' ? availability : !existing.availability;
 
-  const updated = {
-    ...existing,
-    availability: nextAvailability,
-    updatedAt: new Date().toISOString(),
-  };
-  store.volunteerProfiles[idx] = updated;
+  const updated = await VolunteerProfile.findOneAndUpdate(
+    { id: existing.id },
+    {
+      $set: {
+        availability: nextAvailability,
+        updatedAt: new Date().toISOString(),
+      },
+    },
+    { returnDocument: 'after' }
+  ).lean();
 
-  store.auditLogs.unshift(
+  await AuditLog.create(
     createAuditEntryRecord({
       id: generateId('GLOG'),
       action: 'Volunteer Availability Updated',
@@ -136,27 +161,33 @@ function updateVolunteerAvailability(id, availability, user) {
     })
   );
 
-  return updated;
+  return cleanDoc(updated);
 }
 
-function verifyVolunteerCredentials(id, credentialType, user) {
-  const idx = store.volunteerProfiles.findIndex((v) => v.id === id || v.userId === id);
-  if (idx === -1) {
+async function verifyVolunteerCredentials(id, credentialType, user) {
+  const existing = await VolunteerProfile.findOne({
+    $or: [{ id }, { userId: id }],
+  }).lean();
+
+  if (!existing) {
     throw new ApiError(404, `Volunteer profile '${id}' not found.`);
   }
 
-  const existing = store.volunteerProfiles[idx];
-  const updated = {
-    ...existing,
-    identityVerified: credentialType === 'identity' ? true : existing.identityVerified,
-    skillsVerified: credentialType === 'skills' ? true : existing.skillsVerified,
-    certificatesVerified: credentialType === 'certificates' ? true : existing.certificatesVerified,
+  const patch = {
     verificationStatus: 'verified',
     updatedAt: new Date().toISOString(),
   };
-  store.volunteerProfiles[idx] = updated;
+  if (credentialType === 'identity') patch.identityVerified = true;
+  if (credentialType === 'skills') patch.skillsVerified = true;
+  if (credentialType === 'certificates') patch.certificatesVerified = true;
 
-  store.auditLogs.unshift(
+  const updated = await VolunteerProfile.findOneAndUpdate(
+    { id: existing.id },
+    { $set: patch },
+    { returnDocument: 'after' }
+  ).lean();
+
+  await AuditLog.create(
     createAuditEntryRecord({
       id: generateId('GLOG'),
       action: `Volunteer Verified: ${credentialType.toUpperCase()}`,
@@ -169,12 +200,17 @@ function verifyVolunteerCredentials(id, credentialType, user) {
     })
   );
 
-  return updated;
+  return cleanDoc(updated);
 }
 
-function getVolunteerAssignments(id, user) {
-  const vol = getVolunteerById(id, user);
-  return store.assignments.filter((a) => a.volunteerId === vol.id || a.volunteerId === vol.userId);
+async function getVolunteerAssignments(id, user) {
+  const vol = await getVolunteerById(id, user);
+  const docs = await Assignment.find({
+    volunteerId: { $in: [vol.id, vol.userId] },
+  })
+    .sort({ assignedDate: -1 })
+    .lean();
+  return cleanDocs(docs);
 }
 
 module.exports = {

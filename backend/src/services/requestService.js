@@ -1,17 +1,22 @@
-const { store } = require('../models/store');
-const { createAssistanceRequestRecord } = require('../models/AssistanceRequest.model');
+const mongoose = require('mongoose');
+const { AssistanceRequest, DisasterReport, AuditLog } = require('../models');
+const {
+  createAssistanceRequestRecord,
+  REQUEST_STATUSES,
+} = require('../models/AssistanceRequest.model');
 const { createAuditEntryRecord } = require('../models/Operations.model');
 const { createNotification } = require('./notificationService');
 const { ROLES } = require('../config/roles');
 const { generateId } = require('../utils/idGenerator');
+const { cleanDoc, cleanDocs } = require('../utils/modelHelpers');
 const ApiError = require('../utils/ApiError');
 
-function createAssistanceRequest(payload, user) {
+async function createAssistanceRequest(payload, user) {
   const now = new Date().toISOString();
 
   if (payload.incidentId) {
-    const incident = store.disasterReports.find((r) => r.id === payload.incidentId);
-    if (!incident) {
+    const incidentExists = await DisasterReport.exists({ id: payload.incidentId });
+    if (!incidentExists) {
       throw new ApiError(404, `Referenced disaster report '${payload.incidentId}' not found.`);
     }
   }
@@ -30,171 +35,230 @@ function createAssistanceRequest(payload, user) {
     createdAt: now,
   });
 
-  store.assistanceRequests.unshift(reqRecord);
+  const session = await mongoose.startSession();
+  let created;
+  try {
+    await session.withTransaction(async () => {
+      const [doc] = await AssistanceRequest.create([reqRecord], { session });
+      created = doc;
 
-  // If attached to an incident, append resource item as well
-  if (reqRecord.incidentId) {
-    const inc = store.disasterReports.find((r) => r.id === reqRecord.incidentId);
-    if (inc) {
-      inc.resources.push({
-        id: reqRecord.id,
-        incidentId: inc.id,
-        category: reqRecord.category,
-        itemName: reqRecord.itemName,
-        quantity: reqRecord.quantity,
-        unit: reqRecord.unit,
-        urgency: reqRecord.urgency,
-        details: reqRecord.details,
-        requested: reqRecord.requested,
-        allocated: 0,
-        dispatched: 0,
-        delivered: 0,
-        status: 'submitted',
-      });
-      inc.updatedAt = now;
-    }
+      if (reqRecord.incidentId) {
+        await DisasterReport.findOneAndUpdate(
+          { id: reqRecord.incidentId },
+          {
+            $push: {
+              resources: {
+                id: reqRecord.id,
+                incidentId: reqRecord.incidentId,
+                category: reqRecord.category,
+                itemName: reqRecord.itemName,
+                quantity: reqRecord.quantity,
+                unit: reqRecord.unit,
+                urgency: reqRecord.urgency,
+                details: reqRecord.details,
+                requested: reqRecord.requested,
+                allocated: 0,
+                dispatched: 0,
+                delivered: 0,
+                status: 'submitted',
+              },
+            },
+            $set: { updatedAt: now },
+          },
+          { session }
+        );
+      }
+
+      await AuditLog.create(
+        [
+          createAuditEntryRecord({
+            id: generateId('GLOG'),
+            action: 'Assistance Request Created',
+            actorId: user.id,
+            actorName: user.name,
+            actorRole: user.role,
+            timestamp: now,
+            details: `${reqRecord.itemName} (${reqRecord.quantity} ${reqRecord.unit}) requested`,
+            entityId: reqRecord.id,
+            entityType: 'request',
+          }),
+        ],
+        { session }
+      );
+
+      await createNotification(
+        {
+          targetRole: ROLES.AUTHORITY,
+          title: 'New Assistance Request',
+          message: `${user.name} requested ${reqRecord.quantity} ${reqRecord.unit} of ${reqRecord.itemName}.`,
+          type: 'request',
+          priority: reqRecord.urgency === 'immediately' ? 'high' : 'medium',
+          entityId: reqRecord.id,
+          entityType: 'request',
+        },
+        user,
+        session
+      );
+    });
+  } finally {
+    await session.endSession();
   }
 
-  store.auditLogs.unshift(
-    createAuditEntryRecord({
-      id: generateId('GLOG'),
-      action: 'Assistance Request Created',
-      actorId: user.id,
-      actorName: user.name,
-      actorRole: user.role,
-      timestamp: now,
-      details: `${reqRecord.itemName} (${reqRecord.quantity} ${reqRecord.unit}) requested`,
-      entityId: reqRecord.id,
-      entityType: 'request',
-    })
-  );
-
-  createNotification(
-    {
-      targetRole: ROLES.AUTHORITY,
-      title: 'New Assistance Request',
-      message: `${user.name} requested ${reqRecord.quantity} ${reqRecord.unit} of ${reqRecord.itemName}.`,
-      type: 'request',
-      priority: reqRecord.urgency === 'immediately' ? 'high' : 'medium',
-      entityId: reqRecord.id,
-      entityType: 'request',
-    },
-    user
-  );
-
-  return reqRecord;
+  return cleanDoc(created);
 }
 
-function getAssistanceRequests(filters = {}, user) {
-  let list = store.assistanceRequests;
+async function getAssistanceRequests(filters = {}, user) {
+  const query = {};
   if (user.role === ROLES.VICTIM) {
-    list = list.filter((r) => r.requestedBy === user.id);
+    query.requestedBy = user.id;
   }
   if (filters.status && filters.status !== 'all') {
-    list = list.filter((r) => r.status === filters.status);
+    query.status = filters.status;
   }
   if (filters.category && filters.category !== 'all') {
-    list = list.filter((r) => r.category === filters.category);
+    query.category = filters.category;
   }
   if (filters.incidentId) {
-    list = list.filter((r) => r.incidentId === filters.incidentId);
+    query.incidentId = filters.incidentId;
   }
-  return list;
+
+  const docs = await AssistanceRequest.find(query).sort({ createdAt: -1 }).lean();
+  return cleanDocs(docs);
 }
 
-function getAssistanceRequestById(id, user) {
-  const reqRecord = store.assistanceRequests.find((r) => r.id === id);
+async function getAssistanceRequestById(id, user) {
+  const reqRecord = await AssistanceRequest.findOne({ id }).lean();
   if (!reqRecord) {
     throw new ApiError(404, `Assistance request '${id}' not found.`);
   }
   if (user.role === ROLES.VICTIM && reqRecord.requestedBy !== user.id) {
     throw new ApiError(403, 'You are not authorized to view this assistance request.');
   }
-  return reqRecord;
+  return cleanDoc(reqRecord);
 }
 
-function updateAssistanceRequestStatus(id, updates, user) {
-  const idx = store.assistanceRequests.findIndex((r) => r.id === id);
-  if (idx === -1) {
+async function updateAssistanceRequestStatus(id, updates, user) {
+  const existing = await AssistanceRequest.findOne({ id }).lean();
+  if (!existing) {
     throw new ApiError(404, `Assistance request '${id}' not found.`);
   }
 
-  const existing = store.assistanceRequests[idx];
-  const now = new Date().toISOString();
-
-  const updated = {
-    ...existing,
-    status: updates.status || existing.status,
-    allocated: updates.allocated !== undefined ? Number(updates.allocated) : existing.allocated,
-    dispatched: updates.dispatched !== undefined ? Number(updates.dispatched) : existing.dispatched,
-    delivered: updates.delivered !== undefined ? Number(updates.delivered) : existing.delivered,
-    updatedAt: now,
-    timeline: [
-      ...(existing.timeline || []),
-      {
-        status: updates.status || existing.status,
-        timestamp: now,
-        note: updates.note || `Updated by ${user.name}`,
-      },
-    ],
-  };
-
-  store.assistanceRequests[idx] = updated;
-
-  // Sync linked incident resource if present
-  if (updated.incidentId) {
-    const inc = store.disasterReports.find((r) => r.id === updated.incidentId);
-    if (inc) {
-      inc.resources = inc.resources.map((res) =>
-        res.id === updated.id || res.itemName === updated.itemName
-          ? {
-              ...res,
-              allocated: updated.allocated,
-              dispatched: updated.dispatched,
-              delivered: updated.delivered,
-              status: updated.status,
-            }
-          : res
-      );
-      inc.updatedAt = now;
-    }
+  if (updates.status && !REQUEST_STATUSES.includes(updates.status)) {
+    throw new ApiError(400, `Invalid status '${updates.status}'.`);
   }
 
-  store.auditLogs.unshift(
-    createAuditEntryRecord({
-      id: generateId('GLOG'),
-      action: `Request Status: ${updated.status.toUpperCase()}`,
-      actorId: user.id,
-      actorName: user.name,
-      actorRole: user.role,
-      timestamp: now,
-      details: `Assistance request ${id} updated to ${updated.status}`,
-      entityId: id,
-      entityType: 'request',
-    })
-  );
+  const nextStatus = updates.status || existing.status;
+  const nextAllocated =
+    updates.allocated !== undefined ? Number(updates.allocated) : existing.allocated;
+  const nextDispatched =
+    updates.dispatched !== undefined ? Number(updates.dispatched) : existing.dispatched;
+  const nextDelivered =
+    updates.delivered !== undefined ? Number(updates.delivered) : existing.delivered;
 
-  createNotification(
-    {
-      recipientId: existing.requestedBy,
-      targetRole: ROLES.VICTIM,
-      title: `Assistance Request ${id} Updated`,
-      message: `${existing.itemName} status is now ${updated.status.replace(/_/g, ' ')}.`,
-      type: 'request',
-      priority: 'medium',
-      entityId: id,
-      entityType: 'request',
-    },
-    user
-  );
+  if (
+    !Number.isFinite(nextAllocated) ||
+    !Number.isFinite(nextDispatched) ||
+    !Number.isFinite(nextDelivered) ||
+    nextAllocated < 0 ||
+    nextDispatched < 0 ||
+    nextDelivered < 0
+  ) {
+    throw new ApiError(400, 'Resource quantities cannot be negative.');
+  }
+  if (nextDelivered > existing.requested) {
+    throw new ApiError(400, 'Delivered quantity cannot exceed requested quantity.');
+  }
 
-  return updated;
+  const now = new Date().toISOString();
+  const timelineEntry = {
+    status: nextStatus,
+    timestamp: now,
+    note: updates.note || `Updated by ${user.name}`,
+  };
+
+  const session = await mongoose.startSession();
+  let updatedDoc;
+  try {
+    await session.withTransaction(async () => {
+      updatedDoc = await AssistanceRequest.findOneAndUpdate(
+        { id },
+        {
+          $set: {
+            status: nextStatus,
+            allocated: nextAllocated,
+            dispatched: nextDispatched,
+            delivered: nextDelivered,
+            updatedAt: now,
+          },
+          $push: { timeline: timelineEntry },
+        },
+        { returnDocument: 'after', session }
+      ).lean();
+
+      if (updatedDoc.incidentId) {
+        const inc = await DisasterReport.findOne({ id: updatedDoc.incidentId }).session(session);
+        if (inc) {
+          inc.resources = inc.resources.map((res) =>
+            res.id === updatedDoc.id || res.itemName === updatedDoc.itemName
+              ? {
+                  ...(typeof res.toObject === 'function' ? res.toObject() : res),
+                  allocated: updatedDoc.allocated,
+                  dispatched: updatedDoc.dispatched,
+                  delivered: updatedDoc.delivered,
+                  status: updatedDoc.status,
+                }
+              : res
+          );
+          inc.updatedAt = now;
+          await inc.save({ session });
+        }
+      }
+
+      await AuditLog.create(
+        [
+          createAuditEntryRecord({
+            id: generateId('GLOG'),
+            action: `Request Status: ${nextStatus.toUpperCase()}`,
+            actorId: user.id,
+            actorName: user.name,
+            actorRole: user.role,
+            timestamp: now,
+            details: `Assistance request ${id} updated to ${nextStatus}`,
+            entityId: id,
+            entityType: 'request',
+          }),
+        ],
+        { session }
+      );
+
+      if (existing.requestedBy) {
+        await createNotification(
+          {
+            recipientId: existing.requestedBy,
+            targetRole: ROLES.VICTIM,
+            title: `Assistance Request ${id} Updated`,
+            message: `${existing.itemName} status is now ${nextStatus.replace(/_/g, ' ')}.`,
+            type: 'request',
+            priority: 'medium',
+            entityId: id,
+            entityType: 'request',
+          },
+          user,
+          session
+        );
+      }
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  return cleanDoc(updatedDoc);
 }
 
-function trackAssistanceRequest(id, user) {
-  const reqRecord = getAssistanceRequestById(id, user);
+async function trackAssistanceRequest(id, user) {
+  const reqRecord = await getAssistanceRequestById(id, user);
   const incident = reqRecord.incidentId
-    ? store.disasterReports.find((r) => r.id === reqRecord.incidentId) || null
+    ? await DisasterReport.findOne({ id: reqRecord.incidentId }).lean()
     : null;
 
   return {

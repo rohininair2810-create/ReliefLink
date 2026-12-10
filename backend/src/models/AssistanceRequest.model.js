@@ -1,3 +1,6 @@
+const mongoose = require('mongoose');
+const { applyCleanJsonTransform } = require('../utils/modelHelpers');
+
 const RESOURCE_CATEGORIES = [
   'food',
   'water',
@@ -21,12 +24,18 @@ const REQUEST_STATUSES = [
 
 const URGENCY_LEVELS = ['immediately', 'within_hours', 'later'];
 
-/**
- * Future Mongoose Schema Blueprint for AssistanceRequests collection (Phase 2).
- */
+const timelineSubSchema = new mongoose.Schema(
+  {
+    status: { type: String, required: true },
+    timestamp: { type: Date, default: Date.now },
+    note: { type: String, default: '' },
+  },
+  { _id: false }
+);
+
 const assistanceRequestSchemaDefinition = {
   id: { type: String, required: true, unique: true, index: true },
-  incidentId: { type: String, index: true },
+  incidentId: { type: String, default: null, index: true },
   requestedBy: { type: String, required: true, index: true },
   category: { type: String, enum: RESOURCE_CATEGORIES, required: true },
   itemName: { type: String, required: true, trim: true },
@@ -35,15 +44,23 @@ const assistanceRequestSchemaDefinition = {
   urgency: { type: String, enum: URGENCY_LEVELS, default: 'immediately' },
   location: { type: String, default: '' },
   details: { type: String, default: '' },
-  requested: { type: Number, required: true },
-  allocated: { type: Number, default: 0 },
-  dispatched: { type: Number, default: 0 },
-  delivered: { type: Number, default: 0 },
+  requested: { type: Number, required: true, min: 1 },
+  allocated: { type: Number, default: 0, min: 0 },
+  dispatched: { type: Number, default: 0, min: 0 },
+  delivered: { type: Number, default: 0, min: 0 },
   status: { type: String, enum: REQUEST_STATUSES, default: 'submitted' },
-  timeline: { type: Array, default: [] },
+  timeline: { type: [timelineSubSchema], default: [] },
   createdAt: { type: Date, default: Date.now },
   updatedAt: { type: Date, default: Date.now },
 };
+
+const assistanceRequestSchema = applyCleanJsonTransform(
+  new mongoose.Schema(assistanceRequestSchemaDefinition, { collection: 'assistanceRequests' })
+);
+
+const AssistanceRequest =
+  mongoose.models.AssistanceRequest ||
+  mongoose.model('AssistanceRequest', assistanceRequestSchema);
 
 function createAssistanceRequestRecord(data) {
   const now = new Date().toISOString();
@@ -77,6 +94,7 @@ function createAssistanceRequestRecord(data) {
 }
 
 module.exports = {
+  AssistanceRequest,
   RESOURCE_CATEGORIES,
   REQUEST_STATUSES,
   URGENCY_LEVELS,
