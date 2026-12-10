@@ -43,11 +43,13 @@ const DISASTER_TYPES: { type: DisasterType; label: string; icon: React.ReactNode
 
 export default function EmergencyReport() {
   const { currentUser } = useAuth();
-  const { dispatch } = useAppState();
+  const { submitIncident } = useAppState();
   const navigate = useNavigate();
 
   const [step, setStep] = useState(1);
   const [submittedIncident, setSubmittedIncident] = useState<Incident | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   // Form State
   const [disasterType, setDisasterType] = useState<DisasterType>('flood');
@@ -104,91 +106,42 @@ export default function EmergencyReport() {
     setResources(resources.filter((_, i) => i !== idx));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const incidentId = `RL-INC-${Math.floor(100 + Math.random() * 900)}`;
-    const now = new Date().toISOString();
+    setSubmitError(null);
+    if (!address.trim() || !locality.trim()) {
+      setSubmitError('Please provide both street address and locality before submitting.');
+      return;
+    }
 
-    const formattedResources: ResourceRequest[] = resources.map((r, i) => ({
-      id: `RR-${Date.now()}-${i}`,
-      incidentId,
-      category: r.category,
-      itemName: r.itemName,
-      quantity: r.quantity,
-      unit: r.unit,
-      urgency: r.urgency,
-      requested: r.quantity,
-      allocated: 0,
-      dispatched: 0,
-      delivered: 0,
-      status: 'submitted',
-    }));
-
-    const newIncident: Incident = {
-      id: incidentId,
-      disasterType,
-      title: title || `${disasterType.toUpperCase()} Emergency Report at ${locality || 'Affected Zone'}`,
-      description,
-      location: {
-        address: address || 'Reported Location',
-        locality: locality || 'Kalyan Nagar',
-        landmark,
-        lat: coords?.lat || 19.2183,
-        lng: coords?.lng || 72.9781,
-      },
-      impactAssessment: {
-        lifeThreatening,
-        injured,
-        evacuation,
-        situationIndicator,
-      },
-      reportedBy: currentUser?.id || 'V001',
-      submittedAt: now,
-      updatedAt: now,
-      status: 'submitted',
-      priority: situationIndicator,
-      verificationStatus: 'pending',
-      resources: formattedResources,
-      auditLog: [
-        {
-          id: `AL-${Date.now()}`,
-          action: 'Incident Reported',
-          actorId: currentUser?.id || 'V001',
-          actorName: currentUser?.name || 'Affected Citizen',
-          actorRole: 'victim',
-          timestamp: now,
-          details: 'Report submitted via Victim Portal',
+    setSubmitting(true);
+    try {
+      const created = await submitIncident({
+        disasterType,
+        title: title || `${disasterType.toUpperCase()} Emergency Report at ${locality || 'Affected Zone'}`,
+        description,
+        location: {
+          address: address || 'Reported Location',
+          locality: locality || 'Kalyan Nagar',
+          landmark,
+          lat: coords?.lat || 19.2183,
+          lng: coords?.lng || 72.9781,
         },
-      ],
-      aiAssessment: {
-        suggestedClassification: disasterType,
-        preliminaryPriority: situationIndicator,
-        confidence: 'medium',
-        reasons: ['User submitted emergency incident', 'Multiple resource requests attached'],
-        missingInfo: ['Awaiting on-ground authority verification'],
-        recommendedAction: 'Verify via local relief camp coordinator.',
-        generatedAt: now,
-        disclaimer: 'Preliminary automated summary for operational triage only.',
-      },
-    };
-
-    dispatch({ type: 'ADD_INCIDENT', payload: newIncident });
-    dispatch({
-      type: 'ADD_AUDIT_ENTRY',
-      payload: {
-        id: `GLOG-${Date.now()}`,
-        action: 'Incident Created',
-        actorId: currentUser?.id || 'V001',
-        actorName: currentUser?.name || 'Citizen User',
-        actorRole: 'victim',
-        timestamp: now,
-        details: `Incident ${incidentId} filed for ${locality}`,
-        entityId: incidentId,
-        entityType: 'incident',
-      },
-    });
-
-    setSubmittedIncident(newIncident);
+        impactAssessment: {
+          lifeThreatening,
+          injured,
+          evacuation,
+          situationIndicator,
+        },
+        priority: situationIndicator,
+        resources,
+      });
+      setSubmittedIncident(created);
+    } catch (err: any) {
+      setSubmitError(err?.message || 'Failed to submit emergency report. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   if (submittedIncident) {
@@ -670,10 +623,17 @@ export default function EmergencyReport() {
                   <strong>System Notice:</strong> By submitting, this incident report will be transmitted in real time to the Authority Dashboard for verification, inventory reservation, and volunteer deployment.
                 </div>
 
+                {submitError && (
+                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                    {submitError}
+                  </div>
+                )}
+
                 <div className="flex justify-between pt-4">
                   <button
                     type="button"
                     onClick={() => setStep(4)}
+                    disabled={submitting}
                     className="btn-secondary flex items-center gap-2"
                   >
                     <ArrowLeft size={16} /> Edit Details
@@ -681,9 +641,10 @@ export default function EmergencyReport() {
                   <button
                     type="button"
                     onClick={handleSubmit}
+                    disabled={submitting}
                     className="btn-danger flex items-center gap-2 px-6"
                   >
-                    Submit Emergency Report
+                    {submitting ? 'Submitting Report…' : 'Submit Emergency Report'}
                   </button>
                 </div>
               </div>

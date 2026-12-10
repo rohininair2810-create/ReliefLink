@@ -1,10 +1,8 @@
 import React, { useState } from 'react';
 import {
   Megaphone,
-  Plus,
   Trash2,
   AlertTriangle,
-  Clock,
   Send,
   Users,
   Heart,
@@ -16,7 +14,6 @@ import {
   BarChart3,
   FileSearch,
 } from 'lucide-react';
-import { useAuth } from '../../store/AuthContext';
 import { useAppState } from '../../store/AppContext';
 import { PortalLayout } from '../../components/layout/PortalLayout';
 import { DemoBanner } from '../../components/common/UIComponents';
@@ -37,35 +34,41 @@ const SIDEBAR_ITEMS = [
 ];
 
 export default function AnnouncementsPage() {
-  const { currentUser } = useAuth();
-  const { state } = useAppState();
+  const { state, createAnnouncement, deleteAnnouncement } = useAppState();
 
-  const [announcements, setAnnouncements] = useState<Announcement[]>(state.announcements);
+  const announcements = state.announcements;
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
   const [priority, setPriority] = useState<Announcement['priority']>('critical');
   const [audience, setAudience] = useState<'all' | 'victims' | 'volunteers' | 'donors'>('all');
+  const [submitting, setSubmitting] = useState(false);
 
-  const handlePublish = (e: React.FormEvent) => {
+  const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
-    const newAnn: Announcement = {
-      id: `ANN-${Date.now().toString().slice(-4)}`,
-      title,
-      message,
-      audience: [audience],
-      priority,
-      publishedAt: new Date().toISOString(),
-      publishedBy: currentUser?.name || 'District Disaster Coordinator',
-    };
-
-    setAnnouncements([newAnn, ...announcements]);
-    setTitle('');
-    setMessage('');
-    alert('Emergency announcement broadcast to selected portal audiences!');
+    setSubmitting(true);
+    try {
+      await createAnnouncement({
+        title,
+        message,
+        audience: [audience],
+        priority,
+      });
+      setTitle('');
+      setMessage('');
+      alert('Emergency announcement broadcast to selected portal audiences!');
+    } catch (err: any) {
+      alert(err?.message || 'Failed to broadcast announcement.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleDelete = (id: string) => {
-    setAnnouncements(announcements.filter((a) => a.id !== id));
+  const handleDelete = async (id: string) => {
+    try {
+      await deleteAnnouncement(id);
+    } catch (err: any) {
+      alert(err?.message || 'Failed to delete announcement.');
+    }
   };
 
   return (
@@ -144,9 +147,10 @@ export default function AnnouncementsPage() {
 
               <button
                 type="submit"
+                disabled={submitting}
                 className="btn-danger w-full justify-center text-xs py-2.5 flex items-center gap-1.5"
               >
-                <Send size={14} /> Broadcast Announcement
+                <Send size={14} /> {submitting ? 'Broadcasting…' : 'Broadcast Announcement'}
               </button>
             </form>
           </div>

@@ -47,7 +47,9 @@ const SIDEBAR_ITEMS = [
 
 export default function IncidentManagement() {
   const { currentUser } = useAuth();
-  const { state, dispatch } = useAppState();
+  const { state, updateIncident, addIncidentNote, createAssignment } = useAppState();
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [filterSeverity, setFilterSeverity] = useState('all');
@@ -58,7 +60,7 @@ export default function IncidentManagement() {
   const [newNote, setNewNote] = useState('');
 
   // Team assignment
-  const [assignTeamName, setAssignTeamName] = useState('Team Alpha – Flood Triage');
+  const [assignVolunteerId, setAssignVolunteerId] = useState('');
 
   const filteredIncidents = state.incidents.filter((inc) => {
     const matchesSearch =
@@ -70,83 +72,74 @@ export default function IncidentManagement() {
     return matchesSearch && matchesSev && matchesVer;
   });
 
-  const handleVerify = (status: VerificationStatus) => {
+  const handleVerify = async (status: VerificationStatus) => {
     if (!selectedIncident) return;
-    const updated: Incident = {
-      ...selectedIncident,
-      verificationStatus: status,
-      status: status === 'verified' ? 'verified' : selectedIncident.status,
-      updatedAt: new Date().toISOString(),
-    };
-    dispatch({ type: 'UPDATE_INCIDENT', payload: updated });
-    setSelectedIncident(updated);
-
-    dispatch({
-      type: 'ADD_AUDIT_ENTRY',
-      payload: {
-        id: `GLOG-${Date.now()}`,
-        action: `Verification: ${status.toUpperCase()}`,
-        actorId: currentUser?.id || 'AUTH001',
-        actorName: currentUser?.name || 'District Coordinator',
-        actorRole: 'authority',
-        timestamp: new Date().toISOString(),
-        details: `Incident ${selectedIncident.id} set to ${status}`,
-        entityId: selectedIncident.id,
-        entityType: 'incident',
-      },
-    });
+    setActionError(null);
+    setBusy(true);
+    try {
+      const updated = await updateIncident(selectedIncident.id, {
+        verificationStatus: status,
+        status: status === 'verified' ? 'verified' : status === 'rejected' ? 'rejected' : selectedIncident.status,
+      });
+      setSelectedIncident(updated);
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to update verification status.');
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handleAssignTeam = () => {
+  const handleAssignTeam = async () => {
     if (!selectedIncident) return;
-    const updated: Incident = {
-      ...selectedIncident,
-      assignedTeam: assignTeamName,
-      status: 'resources_allocated',
-      updatedAt: new Date().toISOString(),
-    };
-    dispatch({ type: 'UPDATE_INCIDENT', payload: updated });
-    setSelectedIncident(updated);
-
-    dispatch({
-      type: 'ADD_AUDIT_ENTRY',
-      payload: {
-        id: `GLOG-${Date.now()}`,
-        action: 'Volunteer Unit Deployed',
-        actorId: currentUser?.id || 'AUTH001',
-        actorName: currentUser?.name || 'District Coordinator',
-        actorRole: 'authority',
-        timestamp: new Date().toISOString(),
-        details: `Assigned ${assignTeamName} to Incident ${selectedIncident.id}`,
-        entityId: selectedIncident.id,
-        entityType: 'incident',
-      },
-    });
-    alert(`Volunteer unit "${assignTeamName}" assigned to ${selectedIncident.id}`);
+    setActionError(null);
+    setBusy(true);
+    try {
+      // Integration fix: create a real assignment, not just an incident label.
+      const volunteer = state.volunteers.find((v) => v.id === assignVolunteerId);
+      if (!volunteer) throw new Error('Select a registered volunteer.');
+      const assignment = await createAssignment({
+        incidentId: selectedIncident.id,
+        volunteerId: volunteer.id,
+        taskCategory: 'Incident Response',
+        taskObjective: `Assess and coordinate relief for ${selectedIncident.title}`,
+        area: selectedIncident.location.locality,
+        urgency: selectedIncident.priority,
+        safetyInstructions: 'Follow authority safety instructions and report hazards.',
+      });
+      setSelectedIncident({ ...selectedIncident, assignedTeam: volunteer.name, status: ['submitted', 'under_review', 'verified', 'resources_allocated'].includes(selectedIncident.status) ? 'dispatched' : selectedIncident.status });
+      alert(`Assignment ${assignment.id} dispatched to ${volunteer.name}.`);
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to assign volunteer team.');
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handleAddNote = () => {
-    if (!selectedIncident || !newNote) return;
-    const noteObj = {
-      id: `NOTE-${Date.now()}`,
-      authorId: currentUser?.id || 'AUTH001',
-      authorName: currentUser?.name || 'District Coordinator',
-      note: newNote,
-      createdAt: new Date().toISOString(),
-    };
-    const updated: Incident = {
-      ...selectedIncident,
-      notes: [...(selectedIncident.notes || []), noteObj],
-    };
-    dispatch({ type: 'UPDATE_INCIDENT', payload: updated });
-    setSelectedIncident(updated);
-    setNewNote('');
+  const handleAddNote = async () => {
+    if (!selectedIncident || !newNote.trim()) return;
+    setActionError(null);
+    setBusy(true);
+    try {
+      const updated = await addIncidentNote(selectedIncident.id, newNote);
+      setSelectedIncident(updated);
+      setNewNote('');
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to add note.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <PortalLayout sidebarItems={SIDEBAR_ITEMS} portalLabel="Authority Portal" portalColor="#172D40">
       <div className="max-w-7xl mx-auto space-y-6">
         <DemoBanner message="INCIDENT TRIAGE CONSOLE: Direct authority control to verify reports, review preliminary AI summaries, and deploy emergency teams." />
+
+        {actionError && (
+          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+            {actionError}
+          </div>
+        )}
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -413,16 +406,18 @@ export default function IncidentManagement() {
                   <div className="text-xs font-bold text-gray-700 uppercase">Deploy Volunteer Team</div>
                   <div className="flex gap-2">
                     <select
-                      value={assignTeamName}
-                      onChange={(e) => setAssignTeamName(e.target.value)}
+                      value={assignVolunteerId}
+                      onChange={(e) => setAssignVolunteerId(e.target.value)}
                       className="input-field text-xs flex-1 py-1.5"
                     >
-                      <option value="Team Alpha – Flood Triage">Team Alpha – Flood Triage (Arjun Kumar)</option>
-                      <option value="Team Bravo – Logistics Transport">Team Bravo – Logistics (Meera Singh)</option>
-                      <option value="NDRF Specialist Auxiliary">NDRF Specialist Dive Auxiliary</option>
+                      <option value="">Select volunteer</option>
+                      {state.volunteers.map((v) => (
+                        <option key={v.id} value={v.id}>{v.name} ({v.email})</option>
+                      ))}
                     </select>
                     <button
                       onClick={handleAssignTeam}
+                      disabled={busy || !assignVolunteerId}
                       className="btn-primary text-xs"
                     >
                       Assign

@@ -144,6 +144,7 @@ export interface Incident {
   resources: ResourceRequest[];
   notes?: AuthorityNote[];
   auditLog: AuditEntry[];
+
 }
 
 export interface ResourceRequest {
@@ -326,7 +327,23 @@ export interface Distribution {
   confirmedBy?: string;
 }
 
+export interface NotificationItem {
+  id: string;
+  recipientId: string | null;
+  targetRole: PortalRole | 'all';
+  title: string;
+  message: string;
+  type: 'info' | 'alert' | 'assignment' | 'donation' | 'request';
+  priority: 'low' | 'medium' | 'high' | 'critical';
+  read: boolean;
+  entityId?: string;
+  entityType?: string;
+  createdBy: string;
+  createdAt: string;
+}
+
 export interface AppState {
+  notifications?: NotificationItem[];
   incidents: Incident[];
   volunteers: VolunteerProfile[];
   inventory: InventoryItem[];
@@ -337,4 +354,5 @@ export interface AppState {
   distributions: Distribution[];
   assignments: VolunteerAssignment[];
   auditLog: AuditEntry[];
+
 }

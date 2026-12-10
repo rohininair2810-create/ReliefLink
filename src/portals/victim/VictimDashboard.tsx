@@ -68,7 +68,7 @@ export default function VictimDashboard() {
 
   const userId = currentUser?.id ?? 'V001';
   const myIncidents: Incident[] = state.incidents.filter(
-    (inc) => inc.reportedBy === userId || inc.reportedBy === 'V001'
+    (inc) => inc.reportedBy === userId
   );
 
   const activeIncidents = myIncidents.filter(

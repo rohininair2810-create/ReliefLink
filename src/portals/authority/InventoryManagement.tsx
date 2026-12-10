@@ -1,16 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Package,
   Search,
   Filter,
   Plus,
   AlertTriangle,
-  CheckCircle,
   Truck,
-  ArrowRight,
-  Shield,
-  Clock,
-  Layers,
   MapPin,
   Building2,
   Heart,
@@ -21,7 +16,6 @@ import {
   Map,
   Users,
 } from 'lucide-react';
-import { useAuth } from '../../store/AuthContext';
 import { useAppState } from '../../store/AppContext';
 import { PortalLayout } from '../../components/layout/PortalLayout';
 import { DemoBanner } from '../../components/common/UIComponents';
@@ -42,12 +36,12 @@ const SIDEBAR_ITEMS = [
 ];
 
 export default function InventoryManagement() {
-  const { currentUser } = useAuth();
-  const { state, dispatch } = useAppState();
+  const { state, allocateInventoryStock, addInventoryStock } = useAppState();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [selectedItem, setSelectedItem] = useState<InventoryItem | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   // Allocation modal state
   const [allocateQty, setAllocateQty] = useState<number>(100);
@@ -61,6 +55,12 @@ export default function InventoryManagement() {
   const [newItemUnit, setNewItemUnit] = useState('bottles');
   const [newItemWarehouse, setNewItemWarehouse] = useState('Central Warehouse – Thane');
 
+  useEffect(() => {
+    if (!targetIncidentId && state.incidents.length > 0) {
+      setTargetIncidentId(state.incidents[0].id);
+    }
+  }, [state.incidents]);
+
   const filteredInventory = state.inventory.filter((item) => {
     const matchesSearch =
       item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -69,7 +69,7 @@ export default function InventoryManagement() {
     return matchesSearch && matchesCategory;
   });
 
-  const handleAllocate = (e: React.FormEvent) => {
+  const handleAllocate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedItem) return;
 
@@ -78,83 +78,39 @@ export default function InventoryManagement() {
       return;
     }
 
-    const updatedItem: InventoryItem = {
-      ...selectedItem,
-      reservedStock: selectedItem.reservedStock + allocateQty,
-      availableStock: selectedItem.availableStock - allocateQty,
-      lastUpdated: new Date().toISOString(),
-    };
-
-    dispatch({ type: 'UPDATE_INVENTORY', payload: updatedItem });
-
-    // Update target incident resources
-    const targetIncident = state.incidents.find((i) => i.id === targetIncidentId);
-    if (targetIncident) {
-      const updatedRes = targetIncident.resources.map((r) => {
-        if (r.category === selectedItem.category) {
-          return {
-            ...r,
-            allocated: r.allocated + allocateQty,
-            status: 'resources_allocated' as const,
-          };
-        }
-        return r;
+    setSubmitting(true);
+    try {
+      await allocateInventoryStock(selectedItem.id, {
+        incidentId: targetIncidentId,
+        quantity: allocateQty,
       });
-
-      dispatch({
-        type: 'UPDATE_INCIDENT',
-        payload: {
-          ...targetIncident,
-          resources: updatedRes,
-          status: 'resources_allocated',
-          updatedAt: new Date().toISOString(),
-        },
-      });
+      alert(`Successfully reserved and allocated ${allocateQty} ${selectedItem.unit} to ${targetIncidentId}!`);
+      setSelectedItem(null);
+    } catch (err: any) {
+      alert(err?.message || 'Failed to allocate inventory stock.');
+    } finally {
+      setSubmitting(false);
     }
-
-    dispatch({
-      type: 'ADD_AUDIT_ENTRY',
-      payload: {
-        id: `GLOG-${Date.now()}`,
-        action: 'Supplies Allocated',
-        actorId: currentUser?.id || 'AUTH001',
-        actorName: currentUser?.name || 'District Coordinator',
-        actorRole: 'authority',
-        timestamp: new Date().toISOString(),
-        details: `Allocated ${allocateQty} ${selectedItem.unit} of ${selectedItem.name} to ${targetIncidentId}. New Available: ${updatedItem.availableStock}`,
-        entityId: selectedItem.id,
-        entityType: 'inventory',
-      },
-    });
-
-    alert(`Successfully reserved and allocated ${allocateQty} ${selectedItem.unit} to ${targetIncidentId}!`);
-    setSelectedItem(null);
   };
 
-  const handleCreateStock = (e: React.FormEvent) => {
+  const handleCreateStock = async (e: React.FormEvent) => {
     e.preventDefault();
-    const newItem: InventoryItem = {
-      id: `INV-${Math.floor(100 + Math.random() * 900)}`,
-      name: newItemName,
-      category: newItemCategory,
-      totalStock: newItemStock,
-      reservedStock: 0,
-      availableStock: newItemStock,
-      requiredStock: newItemStock,
-      incomingStock: 0,
-      unavailableStock: 0,
-      warehouse: newItemWarehouse,
-      condition: 'good',
-      inspectionStatus: 'inspected',
-      unit: newItemUnit,
-      lastUpdated: new Date().toISOString(),
-    };
-
-    dispatch({
-      type: 'UPDATE_INVENTORY',
-      payload: newItem,
-    });
-    setShowAddStockModal(false);
+    setSubmitting(true);
+    try {
+      await addInventoryStock({
+        name: newItemName,
+        category: newItemCategory,
+        totalStock: newItemStock,
+        warehouse: newItemWarehouse,
+        unit: newItemUnit,
+      });
+      setNewItemName('');
+      setShowAddStockModal(false);
+    } catch (err: any) {
+      alert(err?.message || 'Failed to add warehouse stock.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -346,9 +302,10 @@ export default function InventoryManagement() {
                   </button>
                   <button
                     type="submit"
+                    disabled={submitting}
                     className="btn-primary text-xs"
                   >
-                    Confirm Allocation
+                    {submitting ? 'Allocating…' : 'Confirm Allocation'}
                   </button>
                 </div>
               </form>
@@ -440,9 +397,10 @@ export default function InventoryManagement() {
                   </button>
                   <button
                     type="submit"
+                    disabled={submitting}
                     className="btn-primary text-xs"
                   >
-                    Register Stock
+                    {submitting ? 'Saving…' : 'Register Stock'}
                   </button>
                 </div>
               </form>

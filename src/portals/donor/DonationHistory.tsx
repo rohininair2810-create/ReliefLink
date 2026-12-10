@@ -35,6 +35,15 @@ export default function DonationHistory() {
   const [activeTab, setActiveTab] = useState<'all' | 'monetary' | 'material'>('all');
   const [showCertificate, setShowCertificate] = useState(false);
 
+  React.useEffect(() => {
+    if (!selectedDonation && donations.length > 0) {
+      setSelectedDonation(donations[0]);
+    } else if (selectedDonation) {
+      const fresh = donations.find((d) => d.id === selectedDonation.id);
+      if (fresh) setSelectedDonation(fresh);
+    }
+  }, [donations]);
+
   const filteredDonations = donations.filter((d) => {
     if (activeTab === 'monetary') return d.type === 'monetary';
     if (activeTab === 'material') return d.type === 'material';

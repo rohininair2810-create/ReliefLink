@@ -1,11 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   MapContainer,
   TileLayer,
   CircleMarker,
   Popup,
   Circle,
-  useMap,
 } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
@@ -14,16 +13,8 @@ import {
   Search,
   AlertTriangle,
   Users,
-  Building,
-  Activity,
   Package,
-  Shield,
-  Clock,
-  Layers,
-  ChevronRight,
-  Info,
   CheckCircle,
-  XCircle,
   Truck,
   Building2,
   Heart,
@@ -35,7 +26,7 @@ import {
 import { useAppState } from '../../store/AppContext';
 import { PortalLayout } from '../../components/layout/PortalLayout';
 import { DemoBanner } from '../../components/common/UIComponents';
-import { SeverityBadge, IncidentStatusBadge, VerificationBadge } from '../../components/common/StatusBadges';
+import { SeverityBadge } from '../../components/common/StatusBadges';
 import type { Incident, Facility, SeverityLevel } from '../../types';
 
 const SIDEBAR_ITEMS = [
@@ -53,7 +44,7 @@ const SIDEBAR_ITEMS = [
 ];
 
 export default function DisasterMap() {
-  const { state, dispatch } = useAppState();
+  const { state, updateIncident } = useAppState();
 
   const [selectedIncident, setSelectedIncident] = useState<Incident | null>(state.incidents[0] || null);
   const [filterSeverity, setFilterSeverity] = useState<string>('all');
@@ -61,6 +52,16 @@ export default function DisasterMap() {
   const [showIncidents, setShowIncidents] = useState(true);
   const [showHeatPerimeter, setShowHeatPerimeter] = useState(true);
   const [searchArea, setSearchArea] = useState('');
+  const [verifying, setVerifying] = useState(false);
+
+  useEffect(() => {
+    if (!selectedIncident && state.incidents.length > 0) {
+      setSelectedIncident(state.incidents[0]);
+    } else if (selectedIncident) {
+      const fresh = state.incidents.find((i) => i.id === selectedIncident.id);
+      if (fresh) setSelectedIncident(fresh);
+    }
+  }, [state.incidents]);
 
   const center: [number, number] = [19.225, 73.01];
 
@@ -73,13 +74,13 @@ export default function DisasterMap() {
   const getIncidentColor = (priority: SeverityLevel) => {
     switch (priority) {
       case 'critical':
-        return '#D94B45'; // Emergency Red
+        return '#D94B45';
       case 'severe':
-        return '#E5A04B'; // Amber
+        return '#E5A04B';
       case 'moderate':
-        return '#ECC94B'; // Yellow
+        return '#ECC94B';
       case 'low':
-        return '#38A169'; // Green
+        return '#38A169';
       default:
         return '#718096';
     }
@@ -89,12 +90,12 @@ export default function DisasterMap() {
     switch (type) {
       case 'hospital':
       case 'medical_centre':
-        return '#805AD5'; // Purple
+        return '#805AD5';
       case 'relief_camp':
       case 'shelter':
-        return '#3182CE'; // Blue
+        return '#3182CE';
       case 'warehouse':
-        return '#975A16'; // Brown
+        return '#975A16';
       case 'food_distribution':
         return '#D69E2E';
       default:
@@ -102,15 +103,19 @@ export default function DisasterMap() {
     }
   };
 
-  const handleVerify = (inc: Incident) => {
-    const updated: Incident = {
-      ...inc,
-      verificationStatus: 'verified',
-      status: 'verified',
-      updatedAt: new Date().toISOString(),
-    };
-    dispatch({ type: 'UPDATE_INCIDENT', payload: updated });
-    setSelectedIncident(updated);
+  const handleVerify = async (inc: Incident) => {
+    setVerifying(true);
+    try {
+      const updated = await updateIncident(inc.id, {
+        verificationStatus: 'verified',
+        status: 'verified',
+      });
+      setSelectedIncident(updated);
+    } catch (err: any) {
+      alert(err?.message || 'Failed to verify incident.');
+    } finally {
+      setVerifying(false);
+    }
   };
 
   return (
@@ -369,11 +374,12 @@ export default function DisasterMap() {
                   <div className="flex gap-2">
                     {selectedIncident.verificationStatus !== 'verified' ? (
                       <button
+                        disabled={verifying}
                         onClick={() => handleVerify(selectedIncident)}
                         className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs py-2 px-3 rounded-lg flex-1 flex items-center justify-center gap-1.5 shadow-sm transition-all"
                       >
                         <CheckCircle size={15} className="text-white" />
-                        <span>Verify Incident</span>
+                        <span>{verifying ? 'Verifying…' : 'Verify Incident'}</span>
                       </button>
                     ) : (
                       <div className="text-xs text-emerald-900 font-bold bg-emerald-50 py-2 px-3 rounded-lg text-center w-full border border-emerald-300 flex items-center justify-center gap-1.5">

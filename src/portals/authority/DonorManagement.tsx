@@ -1,14 +1,7 @@
 import React, { useState } from 'react';
 import {
   Heart,
-  Search,
-  Filter,
-  CheckCircle,
-  XCircle,
-  Clock,
   Package,
-  DollarSign,
-  Shield,
   LayoutDashboard,
   Map,
   AlertTriangle,
@@ -19,12 +12,11 @@ import {
   BarChart3,
   FileSearch,
 } from 'lucide-react';
-import { useAuth } from '../../store/AuthContext';
 import { useAppState } from '../../store/AppContext';
 import { PortalLayout } from '../../components/layout/PortalLayout';
 import { DemoBanner } from '../../components/common/UIComponents';
 import { DonationStatusBadge } from '../../components/common/StatusBadges';
-import type { Donation, InventoryItem } from '../../types';
+import type { Donation } from '../../types';
 
 const SIDEBAR_ITEMS = [
   { label: 'Overview', to: '/authority/dashboard', icon: <LayoutDashboard size={18} /> },
@@ -41,12 +33,12 @@ const SIDEBAR_ITEMS = [
 ];
 
 export default function DonorManagement() {
-  const { currentUser } = useAuth();
-  const { state, dispatch } = useAppState();
+  const { state, inspectDonation } = useAppState();
 
   const [activeTab, setActiveTab] = useState<'all' | 'monetary' | 'material' | 'pending'>('all');
   const [selectedDonation, setSelectedDonation] = useState<Donation | null>(null);
   const [inspectionNote, setInspectionNote] = useState('Quality passed, seal intact');
+  const [submitting, setSubmitting] = useState(false);
 
   const filteredDonations = state.donations.filter((d) => {
     if (activeTab === 'monetary') return d.type === 'monetary';
@@ -55,62 +47,21 @@ export default function DonorManagement() {
     return true;
   });
 
-  const handleInspect = (approved: boolean) => {
+  const handleInspect = async (approved: boolean) => {
     if (!selectedDonation) return;
-
-    const newStatus = approved ? 'added_to_inventory' : 'rejected';
-    const updatedDonation: Donation = {
-      ...selectedDonation,
-      status: newStatus,
-      updatedAt: new Date().toISOString(),
-      items: selectedDonation.items?.map((it) => ({
-        ...it,
-        inspectionStatus: approved ? 'accepted' : 'rejected',
+    setSubmitting(true);
+    try {
+      const updated = await inspectDonation(selectedDonation.id, {
+        approved,
         inspectionNotes: inspectionNote,
-      })),
-    };
-
-    dispatch({ type: 'UPDATE_DONATION', payload: updatedDonation });
-
-    // If accepted, add directly into inventory
-    if (approved && selectedDonation.items?.[0]) {
-      const it = selectedDonation.items[0];
-      const newInvItem: InventoryItem = {
-        id: `INV-${Date.now().toString().slice(-4)}`,
-        name: it.name,
-        category: it.category,
-        totalStock: it.quantity,
-        reservedStock: 0,
-        availableStock: it.quantity,
-        requiredStock: it.quantity,
-        incomingStock: 0,
-        unavailableStock: 0,
-        warehouse: it.location || 'Central Warehouse – Thane',
-        condition: 'good',
-        inspectionStatus: 'inspected',
-        unit: it.unit,
-        lastUpdated: new Date().toISOString(),
-      };
-      dispatch({ type: 'UPDATE_INVENTORY', payload: newInvItem });
+      });
+      alert(`Donation ${selectedDonation.id} marked as: ${updated.status.toUpperCase()}`);
+      setSelectedDonation(null);
+    } catch (err: any) {
+      alert(err?.message || 'Failed to update donation status.');
+    } finally {
+      setSubmitting(false);
     }
-
-    dispatch({
-      type: 'ADD_AUDIT_ENTRY',
-      payload: {
-        id: `GLOG-${Date.now()}`,
-        action: `Donation ${approved ? 'Accepted' : 'Rejected'}`,
-        actorId: currentUser?.id || 'AUTH001',
-        actorName: currentUser?.name || 'District Coordinator',
-        actorRole: 'authority',
-        timestamp: new Date().toISOString(),
-        details: `Donation ${selectedDonation.id} inspected. Status: ${newStatus}`,
-        entityId: selectedDonation.id,
-        entityType: 'donation',
-      },
-    });
-
-    alert(`Donation ${selectedDonation.id} marked as: ${newStatus.toUpperCase()}`);
-    setSelectedDonation(null);
   };
 
   return (
@@ -184,7 +135,7 @@ export default function DonorManagement() {
                       <DonationStatusBadge status={d.status} />
                     </td>
                     <td className="py-3 px-4 text-right">
-                      {d.type === 'material' && d.status !== 'added_to_inventory' && d.status !== 'distributed' ? (
+                      {d.type === 'material' && d.status !== 'added_to_inventory' && d.status !== 'distributed' && d.status !== 'rejected' ? (
                         <button
                           onClick={() => setSelectedDonation(d)}
                           className="btn-primary text-xs py-1 px-3"
@@ -254,6 +205,7 @@ export default function DonorManagement() {
                 <div className="flex gap-2">
                   <button
                     type="button"
+                    disabled={submitting}
                     onClick={() => handleInspect(false)}
                     className="btn-secondary text-xs text-red-600"
                   >
@@ -261,10 +213,11 @@ export default function DonorManagement() {
                   </button>
                   <button
                     type="button"
+                    disabled={submitting}
                     onClick={() => handleInspect(true)}
                     className="btn-primary text-xs"
                   >
-                    Accept & Add to Stock
+                    {submitting ? 'Processing…' : 'Accept & Add to Stock'}
                   </button>
                 </div>
               </div>

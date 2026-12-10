@@ -36,7 +36,7 @@ export default function MyRequests() {
 
   // Filter requests submitted by this victim or demo victim 'V001'
   const myIncidents = state.incidents.filter(
-    (inc) => inc.reportedBy === currentUser?.id || inc.reportedBy === 'V001'
+    (inc) => inc.reportedBy === currentUser?.id
   );
 
   const filteredIncidents = myIncidents.filter((inc) => {

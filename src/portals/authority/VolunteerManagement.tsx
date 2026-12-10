@@ -1,15 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Users,
   Search,
   Filter,
   CheckCircle,
-  XCircle,
   Clock,
-  Shield,
   Truck,
-  MapPin,
-  Award,
   AlertTriangle,
   Plus,
   LayoutDashboard,
@@ -21,12 +17,11 @@ import {
   BarChart3,
   FileSearch,
 } from 'lucide-react';
-import { useAuth } from '../../store/AuthContext';
 import { useAppState } from '../../store/AppContext';
 import { PortalLayout } from '../../components/layout/PortalLayout';
-import { DemoBanner, Modal } from '../../components/common/UIComponents';
-import { VolunteerStatusBadge, VerificationBadge } from '../../components/common/StatusBadges';
-import type { VolunteerProfile, VolunteerAssignment } from '../../types';
+import { DemoBanner } from '../../components/common/UIComponents';
+import { VerificationBadge } from '../../components/common/StatusBadges';
+import type { VolunteerProfile } from '../../types';
 
 const SIDEBAR_ITEMS = [
   { label: 'Overview', to: '/authority/dashboard', icon: <LayoutDashboard size={18} /> },
@@ -43,19 +38,29 @@ const SIDEBAR_ITEMS = [
 ];
 
 export default function VolunteerManagement() {
-  const { currentUser } = useAuth();
-  const { state, dispatch } = useAppState();
+  const { state, verifyVolunteerCredential, createAssignment } = useAppState();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [filterSkill, setFilterSkill] = useState('all');
   const [selectedVolunteer, setSelectedVolunteer] = useState<VolunteerProfile | null>(null);
   const [showAssignModal, setShowAssignModal] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   // New assignment form fields
-  const [assignIncidentId, setAssignIncidentId] = useState(state.incidents[0]?.id || 'RL-INC-001');
+  const [assignIncidentId, setAssignIncidentId] = useState(state.incidents[0]?.id || '');
   const [assignCategory, setAssignCategory] = useState('Medical Assistance');
   const [assignObjective, setAssignObjective] = useState('Administer first aid and evaluate mobility');
   const [assignSafety, setAssignSafety] = useState('Wear high-visibility life vest and carry radio');
+
+  useEffect(() => {
+    if (!state.incidents.some((i) => i.id === assignIncidentId) && state.incidents.length > 0) {
+      setAssignIncidentId(state.incidents[0].id);
+    }
+    if (selectedVolunteer) {
+      const fresh = state.volunteers.find((v) => v.id === selectedVolunteer.id);
+      if (fresh) setSelectedVolunteer(fresh);
+    }
+  }, [state.incidents, state.volunteers]);
 
   const filteredVolunteers = state.volunteers.filter((v) => {
     const matchesSearch =
@@ -66,82 +71,41 @@ export default function VolunteerManagement() {
     return matchesSearch && matchesSkill;
   });
 
-  const handleVerifyCredential = (type: 'identity' | 'skills' | 'certificates') => {
+  const handleVerifyCredential = async (type: 'identity' | 'skills' | 'certificates') => {
     if (!selectedVolunteer) return;
-    const updated: VolunteerProfile = {
-      ...selectedVolunteer,
-      identityVerified: type === 'identity' ? true : selectedVolunteer.identityVerified,
-      skillsVerified: type === 'skills' ? true : selectedVolunteer.skillsVerified,
-      certificatesVerified: type === 'certificates' ? true : selectedVolunteer.certificatesVerified,
-      verificationStatus: 'verified',
-    };
-    dispatch({ type: 'UPDATE_VOLUNTEER', payload: updated });
-    setSelectedVolunteer(updated);
-
-    dispatch({
-      type: 'ADD_AUDIT_ENTRY',
-      payload: {
-        id: `GLOG-${Date.now()}`,
-        action: `Volunteer Verified: ${type.toUpperCase()}`,
-        actorId: currentUser?.id || 'AUTH001',
-        actorName: currentUser?.name || 'District Coordinator',
-        actorRole: 'authority',
-        timestamp: new Date().toISOString(),
-        details: `Credentials verified for volunteer ${selectedVolunteer.name}`,
-        entityId: selectedVolunteer.id,
-        entityType: 'volunteer',
-      },
-    });
+    setSubmitting(true);
+    try {
+      const updated = await verifyVolunteerCredential(selectedVolunteer.id, type);
+      setSelectedVolunteer(updated);
+    } catch (err: any) {
+      alert(err?.message || 'Failed to verify volunteer credential.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleCreateAssignment = (e: React.FormEvent) => {
+  const handleCreateAssignment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedVolunteer) return;
-
-    const newAssignment: VolunteerAssignment = {
-      id: `ASN-${Math.floor(100 + Math.random() * 900)}`,
-      incidentId: assignIncidentId,
-      volunteerId: selectedVolunteer.id,
-      taskCategory: assignCategory,
-      area: selectedVolunteer.serviceArea,
-      urgency: 'critical',
-      requiredSkills: selectedVolunteer.skills,
-      assignedDate: new Date().toISOString(),
-      status: 'pending',
-      taskObjective: assignObjective,
-      safetyInstructions: assignSafety,
-      authorityInstructions: `Report to Sector Chief at ${selectedVolunteer.serviceArea} command tent.`,
-      equipment: ['High-Vis Vest', 'Water Boots', 'Two-Way Radio'],
-      teamInfo: `Unit ${selectedVolunteer.serviceArea} Relief`,
-    };
-
-    dispatch({ type: 'ADD_ASSIGNMENT', payload: newAssignment });
-
-    // Update volunteer's assigned list
-    const updatedVol: VolunteerProfile = {
-      ...selectedVolunteer,
-      assignments: [...selectedVolunteer.assignments, newAssignment.id],
-    };
-    dispatch({ type: 'UPDATE_VOLUNTEER', payload: updatedVol });
-    setSelectedVolunteer(updatedVol);
-    setShowAssignModal(false);
-
-    dispatch({
-      type: 'ADD_AUDIT_ENTRY',
-      payload: {
-        id: `GLOG-${Date.now()}`,
-        action: 'Assignment Issued',
-        actorId: currentUser?.id || 'AUTH001',
-        actorName: currentUser?.name || 'District Coordinator',
-        actorRole: 'authority',
-        timestamp: new Date().toISOString(),
-        details: `Assignment ${newAssignment.id} created for ${selectedVolunteer.name}`,
-        entityId: newAssignment.id,
-        entityType: 'assignment',
-      },
-    });
-
-    alert(`Assignment ${newAssignment.id} successfully dispatched to ${selectedVolunteer.name}!`);
+    setSubmitting(true);
+    try {
+      const created = await createAssignment({
+        incidentId: assignIncidentId,
+        volunteerId: selectedVolunteer.id,
+        taskCategory: assignCategory,
+        area: selectedVolunteer.serviceArea,
+        urgency: 'critical',
+        requiredSkills: selectedVolunteer.skills,
+        taskObjective: assignObjective,
+        safetyInstructions: assignSafety,
+      });
+      setShowAssignModal(false);
+      alert(`Assignment ${created.id} successfully dispatched to ${selectedVolunteer.name}!`);
+    } catch (err: any) {
+      alert(err?.message || 'Failed to dispatch assignment.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -321,7 +285,7 @@ export default function VolunteerManagement() {
                     <span className="text-xs font-semibold block text-gray-700">Govt ID Proof</span>
                     <button
                       onClick={() => handleVerifyCredential('identity')}
-                      disabled={selectedVolunteer.identityVerified}
+                      disabled={selectedVolunteer.identityVerified || submitting}
                       className={`text-xs py-1.5 px-3 rounded-lg font-bold w-full transition-all flex items-center justify-center gap-1 ${
                         selectedVolunteer.identityVerified
                           ? 'bg-emerald-50 text-emerald-900 border border-emerald-300 cursor-default shadow-none'
@@ -343,7 +307,7 @@ export default function VolunteerManagement() {
                     <span className="text-xs font-semibold block text-gray-700">Skills Audit</span>
                     <button
                       onClick={() => handleVerifyCredential('skills')}
-                      disabled={selectedVolunteer.skillsVerified}
+                      disabled={selectedVolunteer.skillsVerified || submitting}
                       className={`text-xs py-1.5 px-3 rounded-lg font-bold w-full transition-all flex items-center justify-center gap-1 ${
                         selectedVolunteer.skillsVerified
                           ? 'bg-emerald-50 text-emerald-900 border border-emerald-300 cursor-default shadow-none'
@@ -365,7 +329,7 @@ export default function VolunteerManagement() {
                     <span className="text-xs font-semibold block text-gray-700">Rescue Certificate</span>
                     <button
                       onClick={() => handleVerifyCredential('certificates')}
-                      disabled={selectedVolunteer.certificatesVerified}
+                      disabled={selectedVolunteer.certificatesVerified || submitting}
                       className={`text-xs py-1.5 px-3 rounded-lg font-bold w-full transition-all flex items-center justify-center gap-1 ${
                         selectedVolunteer.certificatesVerified
                           ? 'bg-emerald-50 text-emerald-900 border border-emerald-300 cursor-default shadow-none'
@@ -473,9 +437,10 @@ export default function VolunteerManagement() {
                   </button>
                   <button
                     type="submit"
+                    disabled={submitting}
                     className="btn-primary text-xs"
                   >
-                    Dispatch Assignment
+                    {submitting ? 'Dispatching…' : 'Dispatch Assignment'}
                   </button>
                 </div>
               </form>

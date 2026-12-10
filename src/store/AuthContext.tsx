@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useState, ReactNode } from 'react';
-import type { PortalRole, User, VictimProfile, VolunteerProfile, AuthorityProfile, DonorProfile } from '../types';
+import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import type { PortalRole, User } from '../types';
+import { apiRequest, getStoredToken, setStoredToken } from '../services/api';
 
-// Demo credentials
+// Demo credentials reference for UI auto-fill helpers
 export const DEMO_USERS = {
   victim: { id: 'V001', email: 'priya.sharma@demo.com', password: 'demo123', name: 'Priya Sharma', role: 'victim' as PortalRole, phone: '+91-9876543210' },
   volunteer: { id: 'VOL001', email: 'arjun.kumar@demo.com', password: 'demo123', name: 'Arjun Kumar', role: 'volunteer' as PortalRole, phone: '+91-9876543211' },
@@ -9,11 +10,18 @@ export const DEMO_USERS = {
   donor: { id: 'D001', email: 'helpinghand@example.com', password: 'demo123', name: 'Helping Hand Foundation', role: 'donor' as PortalRole, phone: '+91-9876543213' },
 };
 
+interface AuthResponse {
+  user: User;
+  token: string;
+}
+
 interface AuthContextType {
   currentUser: User | null;
-  login: (email: string, password: string, role: PortalRole) => { success: boolean; error?: string };
+  authLoading: boolean;
+  login: (email: string, password: string, role?: PortalRole) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
-  register: (data: Partial<User> & { password: string }, role: PortalRole) => { success: boolean; error?: string };
+  register: (data: Record<string, unknown>, role: PortalRole) => Promise<{ success: boolean; error?: string }>;
+  updateProfile: (updates: Partial<User>) => Promise<User>;
   isAuthenticated: boolean;
 }
 
@@ -21,43 +29,87 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(() => Boolean(getStoredToken()));
 
-  const login = (email: string, password: string, role: PortalRole) => {
-    const demo = DEMO_USERS[role];
-    if (email === demo.email && password === demo.password) {
-      setCurrentUser({ ...demo, createdAt: '2024-01-15' });
-      return { success: true };
+  useEffect(() => {
+    const token = getStoredToken();
+    if (!token) {
+      setAuthLoading(false);
+      return;
     }
-    // Also allow any email/password for registration flow demo
-    if (password.length >= 6) {
-      setCurrentUser({ id: `${role.toUpperCase()}${Date.now()}`, name: email.split('@')[0], email, phone: '', role, createdAt: new Date().toISOString() });
-      return { success: true };
-    }
-    return { success: false, error: 'Invalid credentials. Use demo credentials or register.' };
-  };
 
-  const logout = () => setCurrentUser(null);
+    let cancelled = false;
+    apiRequest<{ user: User }>('/auth/me')
+      .then((res) => {
+        if (!cancelled) {
+          setCurrentUser(res.user);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setStoredToken(null);
+          setCurrentUser(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setAuthLoading(false);
+        }
+      });
 
-  const register = (data: Partial<User> & { password: string }, role: PortalRole) => {
-    if (!data.email || !data.name || !data.password) {
-      return { success: false, error: 'Please fill all required fields.' };
-    }
-    if (data.password.length < 6) {
-      return { success: false, error: 'Password must be at least 6 characters.' };
-    }
-    setCurrentUser({
-      id: `${role.toUpperCase()}${Date.now()}`,
-      name: data.name!,
-      email: data.email!,
-      phone: data.phone || '',
-      role,
-      createdAt: new Date().toISOString(),
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const login = async (email: string, password: string, role?: PortalRole) => {
+    const data = await apiRequest<AuthResponse>('/auth/login', {
+      method: 'POST',
+      body: { email, password, role },
+      token: null,
     });
+    setStoredToken(data.token);
+    setCurrentUser(data.user);
     return { success: true };
   };
 
+  const logout = () => {
+    setStoredToken(null);
+    setCurrentUser(null);
+  };
+
+  const register = async (data: Record<string, unknown>, role: PortalRole) => {
+    const res = await apiRequest<AuthResponse>('/auth/register', {
+      method: 'POST',
+      body: { ...data, role },
+      token: null,
+    });
+    setStoredToken(res.token);
+    setCurrentUser(res.user);
+    return { success: true };
+  };
+
+  const updateProfile = async (updates: Partial<User>) => {
+    const updated = await apiRequest<User>('/users/profile', {
+      method: 'PUT',
+      body: updates,
+    });
+    setCurrentUser(updated);
+    return updated;
+  };
+
   return (
-    <AuthContext.Provider value={{ currentUser, login, logout, register, isAuthenticated: !!currentUser }}>
+    <AuthContext.Provider
+      value={{
+        currentUser,
+        authLoading,
+        login,
+        logout,
+        register,
+        updateProfile,
+        isAuthenticated: !!currentUser,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

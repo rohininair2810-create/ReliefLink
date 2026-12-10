@@ -1,15 +1,8 @@
 import React, { useState } from 'react';
 import {
   Truck,
-  CheckCircle,
-  Clock,
   Package,
-  MapPin,
   Users,
-  Search,
-  Filter,
-  ArrowRight,
-  Shield,
   LayoutDashboard,
   Map,
   AlertTriangle,
@@ -19,7 +12,6 @@ import {
   BarChart3,
   FileSearch,
 } from 'lucide-react';
-import { useAuth } from '../../store/AuthContext';
 import { useAppState } from '../../store/AppContext';
 import { PortalLayout } from '../../components/layout/PortalLayout';
 import { DemoBanner, ProgressBar } from '../../components/common/UIComponents';
@@ -41,31 +33,26 @@ const SIDEBAR_ITEMS = [
 ];
 
 export default function ReliefDistribution() {
-  const { currentUser } = useAuth();
-  const { state } = useAppState();
+  const { state, confirmDistributionDelivery } = useAppState();
 
-  const [distributions, setDistributions] = useState<Distribution[]>(state.distributions);
+  const distributions = state.distributions;
   const [selectedDist, setSelectedDist] = useState<Distribution | null>(null);
   const [confirmQty, setConfirmQty] = useState<number>(20);
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleConfirmDelivery = (e: React.FormEvent) => {
+  const handleConfirmDelivery = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDist) return;
-
-    const newDelivered = Math.min(selectedDist.quantity, selectedDist.deliveredQuantity + confirmQty);
-    const isCompleted = newDelivered >= selectedDist.quantity;
-
-    const updated: Distribution = {
-      ...selectedDist,
-      deliveredQuantity: newDelivered,
-      status: isCompleted ? 'delivered' : 'partially_delivered',
-      updatedAt: new Date().toISOString(),
-      confirmedBy: currentUser?.name || 'District Coordinator',
-    };
-
-    setDistributions(distributions.map((d) => (d.id === updated.id ? updated : d)));
-    setSelectedDist(null);
-    alert(`Delivery updated! ${newDelivered} / ${selectedDist.quantity} confirmed delivered.`);
+    setSubmitting(true);
+    try {
+      const updated = await confirmDistributionDelivery(selectedDist.id, confirmQty);
+      setSelectedDist(null);
+      alert(`Delivery updated! ${updated.deliveredQuantity} / ${updated.quantity} confirmed delivered.`);
+    } catch (err: any) {
+      alert(err?.message || 'Failed to confirm delivery.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -92,7 +79,7 @@ export default function ReliefDistribution() {
                   <th className="py-3 px-4">Incident Ref</th>
                   <th className="py-3 px-4">Resource & Quantity</th>
                   <th className="py-3 px-4">Assigned Team</th>
-                  <th className="py-3 px-4">Depot Depot</th>
+                  <th className="py-3 px-4">Depot</th>
                   <th className="py-3 px-4 w-44">Delivered Progress</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 text-right">Action</th>
@@ -194,9 +181,10 @@ export default function ReliefDistribution() {
                   </button>
                   <button
                     type="submit"
+                    disabled={submitting}
                     className="btn-primary text-xs"
                   >
-                    Confirm Delivery
+                    {submitting ? 'Confirming…' : 'Confirm Delivery'}
                   </button>
                 </div>
               </form>

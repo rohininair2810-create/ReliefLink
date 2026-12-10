@@ -1,23 +1,20 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Users,
   CheckCircle,
   Clock,
-  AlertTriangle,
   ClipboardList,
-  Shield,
   Truck,
   MapPin,
   Megaphone,
   ArrowRight,
-  UserCheck,
 } from 'lucide-react';
 import { useAuth } from '../../store/AuthContext';
 import { useAppState } from '../../store/AppContext';
 import { PortalLayout } from '../../components/layout/PortalLayout';
-import { StatCard, DemoBanner, SectionHeader, EmptyState } from '../../components/common/UIComponents';
-import { SeverityBadge, VolunteerStatusBadge, VerificationBadge } from '../../components/common/StatusBadges';
+import { StatCard, DemoBanner, EmptyState } from '../../components/common/UIComponents';
+import { SeverityBadge, VerificationBadge } from '../../components/common/StatusBadges';
 import type { VolunteerProfile } from '../../types';
 
 const SIDEBAR_ITEMS = [
@@ -28,33 +25,63 @@ const SIDEBAR_ITEMS = [
 
 export default function VolunteerDashboard() {
   const { currentUser } = useAuth();
-  const { state, dispatch } = useAppState();
+  const { state, toggleVolunteerAvailability } = useAppState();
+  const [toggling, setToggling] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  // Find volunteer profile or default to demo VOL001
-  const volunteer =
-    state.volunteers.find((v) => v.id === currentUser?.id || v.email === currentUser?.email) ||
-    state.volunteers[0];
+  const volunteer: VolunteerProfile =
+    state.volunteers.find((v) => v.id === currentUser?.id || v.email === currentUser?.email) || {
+      id: currentUser?.id || '',
+      name: currentUser?.name || 'Volunteer',
+      email: currentUser?.email || '',
+      phone: currentUser?.phone || '',
+      role: 'volunteer',
+      createdAt: currentUser?.createdAt || '',
+      skills: [],
+      serviceArea: 'General District',
+      location: 'Pending',
+      availability: true,
+      transport: false,
+      languages: ['English'],
+      maxDistance: 15,
+      verificationStatus: 'pending',
+      identityVerified: false,
+      skillsVerified: false,
+      certificatesVerified: false,
+      assignments: [],
+    };
 
   const assignments = state.assignments.filter(
-    (a) => a.volunteerId === volunteer.id || a.volunteerId === 'VOL001'
+    (a) => a.volunteerId === volunteer.id || a.volunteerId === currentUser?.id
   );
 
   const pendingCount = assignments.filter((a) => a.status === 'pending').length;
   const activeCount = assignments.filter((a) => a.status === 'in_progress' || a.status === 'accepted').length;
   const completedCount = assignments.filter((a) => a.status === 'completed').length;
 
-  const toggleAvailability = () => {
-    const updated: VolunteerProfile = {
-      ...volunteer,
-      availability: !volunteer.availability,
-    };
-    dispatch({ type: 'UPDATE_VOLUNTEER', payload: updated });
+  const toggleAvailability = async () => {
+    if (!volunteer.id) return;
+    setActionError(null);
+    setToggling(true);
+    try {
+      await toggleVolunteerAvailability(volunteer.id, !volunteer.availability);
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to update availability.');
+    } finally {
+      setToggling(false);
+    }
   };
 
   return (
     <PortalLayout sidebarItems={SIDEBAR_ITEMS} portalLabel="Volunteer Portal" portalColor="#197C78">
       <div className="max-w-5xl mx-auto space-y-6">
         <DemoBanner message="SAMPLE VOLUNTEER WORKFLOW: Official assignments are provisioned solely by Authorized Emergency Coordinators." />
+
+        {actionError && (
+          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+            {actionError}
+          </div>
+        )}
 
         {/* Top Profile & Availability Bar */}
         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -90,13 +117,14 @@ export default function VolunteerDashboard() {
             </div>
             <button
               onClick={toggleAvailability}
+              disabled={toggling}
               className={`px-4 py-2 rounded-lg text-xs font-bold transition-all shadow-sm ${
                 volunteer.availability
                   ? 'bg-emerald-700 text-white hover:bg-emerald-800'
                   : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
               }`}
             >
-              {volunteer.availability ? 'STATUS: ACTIVE' : 'STATUS: PAUSED'}
+              {toggling ? 'UPDATING…' : volunteer.availability ? 'STATUS: ACTIVE' : 'STATUS: PAUSED'}
             </button>
           </div>
         </div>

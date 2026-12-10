@@ -8,6 +8,7 @@ import {
   Shield,
 } from 'lucide-react';
 import { useAuth } from '../../store/AuthContext';
+import { useAppState } from '../../store/AppContext';
 
 export interface SidebarItem {
   label: string;
@@ -52,6 +53,10 @@ export function PortalLayout({
   currentPath,
 }: PortalLayoutProps) {
   const { currentUser, logout } = useAuth();
+  const { state, loading: dataLoading, error: dataError, refreshData, markNotificationRead, markAllNotificationsRead } = useAppState();
+  const [notifOpen, setNotifOpen] = useState(false);
+  const notifications = state.notifications || [];
+  const unreadCount = notifications.filter((n) => !n.read).length;
   const navigate = useNavigate();
   const location = useLocation();
   const activePath = currentPath || location.pathname;
@@ -375,6 +380,121 @@ export function PortalLayout({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                onClick={() => setNotifOpen((prev) => !prev)}
+                aria-label="Toggle notifications"
+                style={{
+                  position: 'relative',
+                  background: '#F4F6F8',
+                  border: '1px solid #E2E8F0',
+                  borderRadius: 8,
+                  padding: 7,
+                  cursor: 'pointer',
+                  color: '#172D40',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Bell size={16} />
+                {unreadCount > 0 && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: -5,
+                      right: -5,
+                      background: '#D94B45',
+                      color: '#fff',
+                      fontSize: 10,
+                      fontWeight: 700,
+                      borderRadius: 9999,
+                      padding: '1px 5px',
+                      lineHeight: 1.2,
+                    }}
+                  >
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: 42,
+                    width: 320,
+                    maxHeight: 360,
+                    overflowY: 'auto',
+                    background: '#fff',
+                    border: '1px solid #E2E8F0',
+                    borderRadius: 12,
+                    boxShadow: '0 12px 28px rgba(23,45,64,0.16)',
+                    zIndex: 60,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '10px 14px',
+                      borderBottom: '1px solid #E2E8F0',
+                    }}
+                  >
+                    <span style={{ fontSize: 12, fontWeight: 700, color: '#172D40' }}>
+                      Notifications ({unreadCount} unread)
+                    </span>
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => markAllNotificationsRead()}
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 600,
+                          color: '#197C78',
+                          background: 'none',
+                          border: 'none',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Mark all read
+                      </button>
+                    )}
+                  </div>
+                  {notifications.length === 0 ? (
+                    <div style={{ padding: 16, fontSize: 12, color: '#718096', textAlign: 'center' }}>
+                      No notifications yet.
+                    </div>
+                  ) : (
+                    notifications.slice(0, 8).map((n) => (
+                      <div
+                        key={n.id}
+                        onClick={() => !n.read && markNotificationRead(n.id)}
+                        style={{
+                          padding: '10px 14px',
+                          borderBottom: '1px solid #F1F5F9',
+                          background: n.read ? '#fff' : '#F0FAF9',
+                          cursor: n.read ? 'default' : 'pointer',
+                        }}
+                      >
+                        <div style={{ fontSize: 12, fontWeight: 600, color: '#172D40' }}>
+                          {n.title}
+                        </div>
+                        <div style={{ fontSize: 11, color: '#4A5568', marginTop: 2 }}>
+                          {n.message}
+                        </div>
+                        <div style={{ fontSize: 10, color: '#94A3B8', marginTop: 4 }}>
+                          {new Date(n.createdAt).toLocaleString()}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
             <div
               style={{
                 display: 'inline-flex',
@@ -419,6 +539,23 @@ export function PortalLayout({
             padding: isMobile ? '16px' : '24px',
           }}
         >
+          {dataLoading && (
+            <div className="mb-4 px-4 py-2.5 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-800 flex items-center justify-between">
+              <span>Syncing live data with ReliefLink server...</span>
+            </div>
+          )}
+          {dataError && (
+            <div className="mb-4 px-4 py-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between">
+              <span>{dataError}</span>
+              <button
+                type="button"
+                onClick={() => refreshData()}
+                className="font-semibold underline ml-3"
+              >
+                Retry
+              </button>
+            </div>
+          )}
           {children}
         </main>
       </div>

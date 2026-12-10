@@ -1,0 +1,26 @@
+{
+  "name": "relieflink-backend",
+  "version": "1.0.0",
+  "description": "ReliefLink Disaster-Relief Coordination Platform REST API (Phase 1: In-Memory Store)",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "keywords": [
+    "relieflink",
+    "disaster-relief",
+    "express",
+    "rest-api",
+    "jwt"
+  ],
+  "license": "ISC",
+  "dependencies": {
+    "bcrypt": "^5.1.1",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2"
+  }
+}

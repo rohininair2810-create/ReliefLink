@@ -1,0 +1,13 @@
+Copy these replacement files into your existing RELIEFLINK folder, preserving paths. Back up first. No .env or dependencies included. Restart both servers; run backend npm test and frontend npm run build. Sign in again (sessions now per tab).
+
+src/portals/authority/IncidentManagement.tsx
+src/portals/authority/VolunteerManagement.tsx
+src/portals/volunteer/VolunteerDashboard.tsx
+src/services/api.ts
+src/store/AppContext.tsx
+backend/src/models/store.js
+backend/src/services/assignmentService.js
+backend/tests/api.test.js
+
+Demo volunteer accounts: Arjun, Meera, Rohit and Fatima use demo123. Data still resets on backend restart. No MongoDB integration.
+Validation: backend JavaScript syntax checked; dependency installation unavailable, so build and runtime tests not verified.

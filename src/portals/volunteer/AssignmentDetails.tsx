@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Truck,
   MapPin,
@@ -9,18 +9,13 @@ import {
   Shield,
   Users,
   Wrench,
-  FileText,
-  Upload,
-  ArrowLeft,
-  ChevronRight,
   ClipboardList,
 } from 'lucide-react';
-import { useAuth } from '../../store/AuthContext';
 import { useAppState } from '../../store/AppContext';
 import { PortalLayout } from '../../components/layout/PortalLayout';
 import { DemoBanner, Timeline, EmptyState } from '../../components/common/UIComponents';
 import { SeverityBadge } from '../../components/common/StatusBadges';
-import type { VolunteerAssignment, Incident } from '../../types';
+import type { VolunteerAssignment } from '../../types';
 
 const SIDEBAR_ITEMS = [
   { label: 'Dashboard', to: '/volunteer/dashboard', icon: <ClipboardList size={18} /> },
@@ -29,8 +24,7 @@ const SIDEBAR_ITEMS = [
 ];
 
 export default function AssignmentDetails() {
-  const { currentUser } = useAuth();
-  const { state, dispatch } = useAppState();
+  const { state, updateAssignmentStatus } = useAppState();
 
   const assignments = state.assignments;
   const [selectedAssignment, setSelectedAssignment] = useState<VolunteerAssignment | null>(
@@ -41,93 +35,57 @@ export default function AssignmentDetails() {
   const [showUnsafeModal, setShowUnsafeModal] = useState(false);
   const [unsafeReason, setUnsafeReason] = useState('');
   const [deliveredInput, setDeliveredInput] = useState<number>(20);
+  const [updating, setUpdating] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const handleUpdateStatus = (newStatus: VolunteerAssignment['status']) => {
-    if (!selectedAssignment) return;
-
-    const updatedAssignment: VolunteerAssignment = {
-      ...selectedAssignment,
-      status: newStatus,
-      progressNotes: notes || selectedAssignment.progressNotes,
-      completedAt: newStatus === 'completed' ? new Date().toISOString() : selectedAssignment.completedAt,
-    };
-
-    dispatch({ type: 'UPDATE_ASSIGNMENT', payload: updatedAssignment });
-    setSelectedAssignment(updatedAssignment);
-
-    // If completed or partially completed, update related incident resource delivery
-    const relIncident = state.incidents.find((i) => i.id === selectedAssignment.incidentId);
-    if (relIncident) {
-      const updatedResources = relIncident.resources.map((r) => {
-        if (r.category === 'water' || r.category === 'food') {
-          const newDelivered = Math.min(r.requested, r.delivered + deliveredInput);
-          return {
-            ...r,
-            delivered: newDelivered,
-            status: newDelivered >= r.requested ? ('delivered' as const) : ('partially_delivered' as const),
-          };
-        }
-        return r;
-      });
-
-      const allDelivered = updatedResources.every((r) => r.delivered >= r.requested);
-
-      const updatedInc: Incident = {
-        ...relIncident,
-        resources: updatedResources,
-        status: allDelivered ? 'delivered' : 'partially_delivered',
-        updatedAt: new Date().toISOString(),
-      };
-      dispatch({ type: 'UPDATE_INCIDENT', payload: updatedInc });
+  useEffect(() => {
+    if (!selectedAssignment && assignments.length > 0) {
+      setSelectedAssignment(assignments[0]);
+      setNotes(assignments[0].progressNotes || '');
+    } else if (selectedAssignment) {
+      const fresh = assignments.find((a) => a.id === selectedAssignment.id);
+      if (fresh) setSelectedAssignment(fresh);
     }
+  }, [assignments]);
 
-    dispatch({
-      type: 'ADD_AUDIT_ENTRY',
-      payload: {
-        id: `GLOG-${Date.now()}`,
-        action: `Task Status: ${newStatus.toUpperCase()}`,
-        actorId: currentUser?.id || 'VOL001',
-        actorName: currentUser?.name || 'Field Volunteer',
-        actorRole: 'volunteer',
-        timestamp: new Date().toISOString(),
-        details: `Volunteer updated assignment ${selectedAssignment.id} to ${newStatus}. Notes: ${notes}`,
-        entityId: selectedAssignment.id,
-        entityType: 'assignment',
-      },
-    });
-
-    alert(`Task status successfully updated to: ${newStatus.replace('_', ' ').toUpperCase()}`);
+  const handleUpdateStatus = async (newStatus: VolunteerAssignment['status']) => {
+    if (!selectedAssignment) return;
+    setActionError(null);
+    setUpdating(true);
+    try {
+      const updated = await updateAssignmentStatus(selectedAssignment.id, {
+        status: newStatus,
+        progressNotes: notes || selectedAssignment.progressNotes,
+        deliveredUnits:
+          newStatus === 'completed' || newStatus === 'partially_completed' ? deliveredInput : 0,
+      });
+      setSelectedAssignment(updated);
+      alert(`Task status successfully updated to: ${newStatus.replace('_', ' ').toUpperCase()}`);
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to update assignment status.');
+    } finally {
+      setUpdating(false);
+    }
   };
 
-  const handleReportUnsafe = () => {
+  const handleReportUnsafe = async () => {
     if (!selectedAssignment || !unsafeReason) return;
-
-    const updatedAssignment: VolunteerAssignment = {
-      ...selectedAssignment,
-      status: 'unsafe',
-      progressNotes: `UNSAFE HAZARD REPORTED: ${unsafeReason}`,
-    };
-
-    dispatch({ type: 'UPDATE_ASSIGNMENT', payload: updatedAssignment });
-    setSelectedAssignment(updatedAssignment);
-    setShowUnsafeModal(false);
-
-    dispatch({
-      type: 'ADD_AUDIT_ENTRY',
-      payload: {
-        id: `GLOG-${Date.now()}`,
-        action: 'Task Flagged Unsafe',
-        actorId: currentUser?.id || 'VOL001',
-        actorName: currentUser?.name || 'Field Volunteer',
-        actorRole: 'volunteer',
-        timestamp: new Date().toISOString(),
-        details: `Hazard reported for ${selectedAssignment.id}: ${unsafeReason}`,
-        entityId: selectedAssignment.id,
-        entityType: 'assignment',
-      },
-    });
-
-    alert('Task has been marked Unsafe. Authorities have been alerted to re-evaluate conditions.');
+    setActionError(null);
+    setUpdating(true);
+    try {
+      const updated = await updateAssignmentStatus(selectedAssignment.id, {
+        status: 'unsafe',
+        progressNotes: `UNSAFE HAZARD REPORTED: ${unsafeReason}`,
+      });
+      setSelectedAssignment(updated);
+      setShowUnsafeModal(false);
+      setUnsafeReason('');
+      alert('Task has been marked Unsafe. Authorities have been alerted to re-evaluate conditions.');
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to report unsafe conditions.');
+    } finally {
+      setUpdating(false);
+    }
   };
 
   const timelineSteps = [
@@ -142,6 +100,12 @@ export default function AssignmentDetails() {
     <PortalLayout sidebarItems={SIDEBAR_ITEMS} portalLabel="Volunteer Portal" portalColor="#197C78">
       <div className="max-w-6xl mx-auto space-y-6">
         <DemoBanner message="CROSS-PORTAL REALTIME STATE: Marking tasks In Progress or Completed here immediately updates the Authority dashboard and Victim's delivery progress." />
+
+        {actionError && (
+          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+            {actionError}
+          </div>
+        )}
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -326,6 +290,7 @@ export default function AssignmentDetails() {
                       <>
                         <button
                           type="button"
+                          disabled={updating}
                           onClick={() => handleUpdateStatus('accepted')}
                           className="btn-primary text-xs"
                         >
@@ -333,6 +298,7 @@ export default function AssignmentDetails() {
                         </button>
                         <button
                           type="button"
+                          disabled={updating}
                           onClick={() => handleUpdateStatus('declined')}
                           className="btn-secondary text-xs text-red-600"
                         >
@@ -344,6 +310,7 @@ export default function AssignmentDetails() {
                     {(selectedAssignment.status === 'accepted' || selectedAssignment.status === 'pending') && (
                       <button
                         type="button"
+                        disabled={updating}
                         onClick={() => handleUpdateStatus('in_progress')}
                         className="btn-primary text-xs"
                       >
@@ -355,6 +322,7 @@ export default function AssignmentDetails() {
                       <>
                         <button
                           type="button"
+                          disabled={updating}
                           onClick={() => handleUpdateStatus('partially_completed')}
                           className="btn-amber text-xs"
                         >
@@ -362,6 +330,7 @@ export default function AssignmentDetails() {
                         </button>
                         <button
                           type="button"
+                          disabled={updating}
                           onClick={() => handleUpdateStatus('completed')}
                           className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs py-2 px-3.5 rounded-lg flex items-center gap-1.5 shadow-sm transition-all"
                         >
@@ -374,6 +343,7 @@ export default function AssignmentDetails() {
                     {selectedAssignment.status === 'partially_completed' && (
                       <button
                         type="button"
+                        disabled={updating}
                         onClick={() => handleUpdateStatus('completed')}
                         className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs py-2 px-3.5 rounded-lg flex items-center gap-1.5 shadow-sm transition-all"
                       >
@@ -384,6 +354,7 @@ export default function AssignmentDetails() {
 
                     <button
                       type="button"
+                      disabled={updating}
                       onClick={() => setShowUnsafeModal(true)}
                       className="btn-secondary text-xs text-red-600 hover:bg-red-50 border-red-200 ml-auto"
                     >
@@ -433,10 +404,11 @@ export default function AssignmentDetails() {
                 </button>
                 <button
                   type="button"
+                  disabled={updating}
                   onClick={handleReportUnsafe}
                   className="btn-danger text-xs"
                 >
-                  Confirm Unsafe & Abort
+                  {updating ? 'Submitting…' : 'Confirm Unsafe & Abort'}
                 </button>
               </div>
             </div>

@@ -43,7 +43,14 @@ import DonationHistory from './portals/donor/DonationHistory';
 
 // Protected Route
 function ProtectedRoute({ children, role }: { children: React.ReactNode; role?: string }) {
-  const { currentUser, isAuthenticated } = useAuth();
+  const { currentUser, isAuthenticated, authLoading } = useAuth();
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F4F6F8] text-sm text-[#172D40] font-medium">
+        Restoring session...
+      </div>
+    );
+  }
   if (!isAuthenticated) return <Navigate to="/" replace />;
   if (role && currentUser?.role !== role) return <Navigate to="/" replace />;
   return <>{children}</>;

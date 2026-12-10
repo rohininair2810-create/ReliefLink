@@ -6,20 +6,13 @@ import {
   Package,
   DollarSign,
   CheckCircle,
-  ArrowRight,
-  ArrowLeft,
-  Truck,
-  Shield,
   Info,
-  Calendar,
-  MapPin,
   Clock,
 } from 'lucide-react';
-import { useAuth } from '../../store/AuthContext';
 import { useAppState } from '../../store/AppContext';
 import { PortalLayout } from '../../components/layout/PortalLayout';
 import { DemoBanner } from '../../components/common/UIComponents';
-import type { Donation, DonationItem, ResourceCategory } from '../../types';
+import type { Donation, ResourceCategory } from '../../types';
 
 const SIDEBAR_ITEMS = [
   { label: 'Dashboard', to: '/donor/dashboard', icon: <Heart size={18} /> },
@@ -28,12 +21,13 @@ const SIDEBAR_ITEMS = [
 ];
 
 export default function MakeDonation() {
-  const { currentUser } = useAuth();
-  const { dispatch } = useAppState();
+  const { submitDonation } = useAppState();
   const navigate = useNavigate();
 
   const [donationType, setDonationType] = useState<'monetary' | 'material'>('monetary');
   const [submittedDonation, setSubmittedDonation] = useState<Donation | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   // Monetary Fields
   const [amount, setAmount] = useState<number>(25000);
@@ -52,73 +46,46 @@ export default function MakeDonation() {
   const [location, setLocation] = useState('Central Warehouse – Thane');
   const [materialZone, setMaterialZone] = useState('Kalyan Nagar');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const donationId = `DON-${Math.floor(100 + Math.random() * 900)}`;
-    const now = new Date().toISOString();
+    setSubmitError(null);
+    setSubmitting(true);
 
-    let newDonation: Donation;
+    try {
+      const payload =
+        donationType === 'monetary'
+          ? {
+              type: 'monetary',
+              amount,
+              currency,
+              preferredZone: monetaryZone,
+              preferredCategory: monetaryCategory,
+              message: monetaryMsg,
+            }
+          : {
+              type: 'material',
+              preferredZone: materialZone,
+              preferredCategory: materialCategory,
+              items: [
+                {
+                  name: itemName,
+                  category: materialCategory,
+                  quantity,
+                  unit,
+                  condition,
+                  pickupDropoff,
+                  location,
+                },
+              ],
+            };
 
-    if (donationType === 'monetary') {
-      newDonation = {
-        id: donationId,
-        donorId: currentUser?.id || 'D001',
-        donorName: currentUser?.name || 'Helping Hand Partner',
-        type: 'monetary',
-        status: 'allocated',
-        submittedAt: now,
-        updatedAt: now,
-        amount,
-        currency,
-        preferredZone: monetaryZone,
-        preferredCategory: monetaryCategory,
-        message: monetaryMsg,
-        transactionRef: `TXN-DEMO-${Date.now().toString().slice(-8)}`,
-      };
-    } else {
-      const item: DonationItem = {
-        id: `DI-${Date.now()}`,
-        name: itemName,
-        category: materialCategory,
-        quantity,
-        unit,
-        condition,
-        pickupDropoff,
-        location,
-        inspectionStatus: 'pending',
-      };
-
-      newDonation = {
-        id: donationId,
-        donorId: currentUser?.id || 'D001',
-        donorName: currentUser?.name || 'Helping Hand Partner',
-        type: 'material',
-        status: 'received',
-        submittedAt: now,
-        updatedAt: now,
-        preferredZone: materialZone,
-        preferredCategory: materialCategory,
-        items: [item],
-      };
+      const created = await submitDonation(payload);
+      setSubmittedDonation(created);
+    } catch (err: any) {
+      setSubmitError(err?.message || 'Failed to register contribution. Please try again.');
+    } finally {
+      setSubmitting(false);
     }
-
-    dispatch({ type: 'ADD_DONATION', payload: newDonation });
-    dispatch({
-      type: 'ADD_AUDIT_ENTRY',
-      payload: {
-        id: `GLOG-${Date.now()}`,
-        action: 'Donation Pledged',
-        actorId: currentUser?.id || 'D001',
-        actorName: currentUser?.name || 'Helping Hand Partner',
-        actorRole: 'donor',
-        timestamp: now,
-        details: `Donation ${donationId} registered (${donationType}). Designated: ${newDonation.preferredZone}`,
-        entityId: donationId,
-        entityType: 'donation',
-      },
-    });
-
-    setSubmittedDonation(newDonation);
   };
 
   if (submittedDonation) {
@@ -460,12 +427,19 @@ export default function MakeDonation() {
               </div>
             )}
 
+            {submitError && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                {submitError}
+              </div>
+            )}
+
             <div className="flex justify-end pt-4">
               <button
                 type="submit"
+                disabled={submitting}
                 className="btn-primary text-sm px-6 py-2.5 flex items-center gap-2"
               >
-                <CheckCircle size={16} /> Authorize & Register Contribution
+                <CheckCircle size={16} /> {submitting ? 'Submitting Contribution…' : 'Authorize & Register Contribution'}
               </button>
             </div>
           </form>
