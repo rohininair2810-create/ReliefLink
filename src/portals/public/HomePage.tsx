@@ -287,7 +287,7 @@ const HomePage: React.FC = () => {
             {/* CTA buttons */}
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
               <Link
-                to="/victim/login"
+                to="/victim/report"
                 style={{
                   fontSize: 13,
                   fontWeight: 600,
@@ -303,7 +303,7 @@ const HomePage: React.FC = () => {
                 Login
               </Link>
               <Link
-                to="/victim/login"
+                to="/victim/report"
                 style={{
                   fontSize: 13,
                   fontWeight: 700,
@@ -363,7 +363,7 @@ const HomePage: React.FC = () => {
                 </a>
               ))}
               <Link
-                to="/victim/login"
+                to="/victim/report"
                 style={{
                   fontSize: 14,
                   fontWeight: 600,
@@ -485,7 +485,7 @@ const HomePage: React.FC = () => {
 
               <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
                 <Link
-                  to="/victim/login"
+                  to="/victim/report"
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
@@ -1088,7 +1088,7 @@ const HomePage: React.FC = () => {
             </p>
             <div style={{ display: "flex", gap: 14, justifyContent: "center", flexWrap: "wrap" }}>
               <Link
-                to="/victim/login"
+                to="/victim/report"
                 style={{
                   display: "inline-flex",
                   alignItems: "center",

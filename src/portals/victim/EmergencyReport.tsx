@@ -61,7 +61,8 @@ export default function EmergencyReport() {
   const [locality, setLocality] = useState('');
   const [landmark, setLandmark] = useState('');
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [gpsConsent, setGpsConsent] = useState(false);
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [gpsError, setGpsError] = useState<string | null>(null);
 
   // Impact
   const [lifeThreatening, setLifeThreatening] = useState('0-5');
@@ -82,15 +83,29 @@ export default function EmergencyReport() {
   const [newUrgency, setNewUrgency] = useState<UrgencyLevel>('immediately');
 
   const handleUseGps = () => {
-    if (!gpsConsent) {
-      const agreed = window.confirm("ReliefLink requests access to your approximate GPS coordinates to assist emergency dispatch teams. Grant permission?");
-      if (!agreed) return;
-      setGpsConsent(true);
+    setGpsError(null);
+    if (!navigator.geolocation) {
+      setGpsError('GPS is not available in this browser. Please enter your location manually.');
+      return;
     }
-    // Mock GPS coordinates near disaster area
-    setCoords({ lat: 19.2215, lng: 72.9810 });
-    if (!address) setAddress("Near Kalyan Riverside Colony Sector 4");
-    if (!locality) setLocality("Kalyan Nagar");
+
+    setGpsLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setCoords({ lat: position.coords.latitude, lng: position.coords.longitude });
+        setGpsLoading(false);
+      },
+      (error) => {
+        const message = error.code === error.PERMISSION_DENIED
+          ? 'Location permission was denied. You can still submit the report by entering your address and locality.'
+          : error.code === error.TIMEOUT
+            ? 'Could not get your location in time. Please try again or enter it manually.'
+            : 'Unable to get your location. Please enter it manually.';
+        setGpsError(message);
+        setGpsLoading(false);
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+    );
   };
 
   const handleAddResource = () => {
@@ -121,11 +136,10 @@ export default function EmergencyReport() {
         title: title || `${disasterType.toUpperCase()} Emergency Report at ${locality || 'Affected Zone'}`,
         description,
         location: {
-          address: address || 'Reported Location',
-          locality: locality || 'Kalyan Nagar',
-          landmark,
-          lat: coords?.lat || 19.2183,
-          lng: coords?.lng || 72.9781,
+          address: address.trim(),
+          locality: locality.trim(),
+          landmark: landmark.trim(),
+          ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
         },
         impactAssessment: {
           lifeThreatening,
@@ -144,9 +158,13 @@ export default function EmergencyReport() {
     }
   };
 
+  const isGuest = !currentUser;
+  const portalItems = isGuest ? [] : SIDEBAR_ITEMS;
+  const portalLabel = isGuest ? 'Emergency Reporting' : 'Victim Portal';
+
   if (submittedIncident) {
     return (
-      <PortalLayout sidebarItems={SIDEBAR_ITEMS} portalLabel="Victim Portal" portalColor="#D94B45">
+      <PortalLayout sidebarItems={portalItems} portalLabel={portalLabel} portalColor="#D94B45">
         <div className="max-w-2xl mx-auto bg-white p-8 rounded-xl shadow-sm border border-gray-100 text-center">
           <div className="w-16 h-16 bg-green-100 text-teal rounded-full flex items-center justify-center mx-auto mb-4">
             <CheckCircle size={36} />
@@ -176,17 +194,13 @@ export default function EmergencyReport() {
           </div>
 
           <div className="flex gap-4 justify-center">
-            <button
-              onClick={() => navigate('/victim/requests')}
-              className="btn-primary"
-            >
-              Track Relief Status
-            </button>
-            <button
-              onClick={() => navigate('/victim/dashboard')}
-              className="btn-secondary"
-            >
-              Return to Dashboard
+            {!isGuest && (
+              <button onClick={() => navigate('/victim/requests')} className="btn-primary">
+                Track Relief Status
+              </button>
+            )}
+            <button onClick={() => navigate(isGuest ? '/' : '/victim/dashboard')} className="btn-secondary">
+              {isGuest ? 'Return to Home' : 'Return to Dashboard'}
             </button>
           </div>
         </div>
@@ -195,7 +209,7 @@ export default function EmergencyReport() {
   }
 
   return (
-    <PortalLayout sidebarItems={SIDEBAR_ITEMS} portalLabel="Victim Portal" portalColor="#D94B45">
+    <PortalLayout sidebarItems={portalItems} portalLabel={portalLabel} portalColor="#D94B45">
       <div className="max-w-3xl mx-auto">
         <DemoBanner message="SAMPLE WORKFLOW: Reports submitted here directly update the central Authority and Volunteer portals." />
 
@@ -306,9 +320,15 @@ export default function EmergencyReport() {
                     onClick={handleUseGps}
                     className="btn-secondary text-xs"
                   >
-                    {coords ? 'Coordinates Set ✓' : 'Use Current GPS'}
+                    {gpsLoading ? 'Getting location…' : coords ? 'Coordinates Set ✓' : 'Use Current GPS'}
                   </button>
                 </div>
+                {gpsError && (
+                  <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">{gpsError}</p>
+                )}
+                {coords && (
+                  <p className="text-xs text-green-700">GPS coordinates attached to this report.</p>
+                )}
 
                 <div>
                   <label className="label">Street Address / House / Colony *</label>
