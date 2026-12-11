@@ -32,6 +32,8 @@ const env = {
       : 'relieflink_dev_fallback_secret'),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '24h',
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+  geminiApiKey: process.env.GEMINI_API_KEY?.trim() || '',
+  geminiModel: process.env.GEMINI_MODEL?.trim() || '',
   bcryptRounds: Number(process.env.BCRYPT_ROUNDS) || 10,
   mongodbUri: process.env.MONGODB_URI ? process.env.MONGODB_URI.trim() : '',
   reportRateLimitWindowMs: Number(process.env.REPORT_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,

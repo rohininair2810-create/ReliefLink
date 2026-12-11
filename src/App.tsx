@@ -70,7 +70,7 @@ function AppRoutes() {
 
       {/* Victim Portal */}
       <Route path="/victim/dashboard" element={<ProtectedRoute role="victim"><VictimDashboard /></ProtectedRoute>} />
-      <Route path="/victim/report" element={<ProtectedRoute role="victim"><EmergencyReport /></ProtectedRoute>} />
+      <Route path="/victim/report" element={<EmergencyReport />} />
       <Route path="/victim/requests" element={<ProtectedRoute role="victim"><MyRequests /></ProtectedRoute>} />
       <Route path="/victim/nearby" element={<ProtectedRoute role="victim"><NearbyHelp /></ProtectedRoute>} />
 

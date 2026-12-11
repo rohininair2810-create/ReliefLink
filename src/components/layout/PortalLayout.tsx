@@ -253,7 +253,7 @@ export function PortalLayout({
             flexShrink: 0,
           }}
         >
-          {currentUser ? getInitials(currentUser.name) : 'U'}
+          {currentUser ? getInitials(currentUser.name) : 'G'}
         </div>
         <div style={{ flex: 1, overflow: 'hidden' }}>
           <div
@@ -266,7 +266,7 @@ export function PortalLayout({
               textOverflow: 'ellipsis',
             }}
           >
-            {currentUser?.name || 'Authorized User'}
+            {currentUser?.name || 'Guest Reporter'}
           </div>
           <div
             style={{
@@ -277,10 +277,10 @@ export function PortalLayout({
               textOverflow: 'ellipsis',
             }}
           >
-            {currentUser?.email || 'portal@relieflink.org'}
+            {currentUser?.email || 'Emergency report (no account)'}
           </div>
         </div>
-        <button
+        {currentUser && <button
           onClick={handleLogout}
           title="Sign out"
           style={{
@@ -295,7 +295,7 @@ export function PortalLayout({
           }}
         >
           <LogOut size={16} />
-        </button>
+        </button>}
       </div>
     </div>
   );
@@ -525,7 +525,7 @@ export function PortalLayout({
                 fontWeight: 700,
               }}
             >
-              {currentUser ? getInitials(currentUser.name) : 'U'}
+              {currentUser ? getInitials(currentUser.name) : 'G'}
             </div>
           </div>
         </header>

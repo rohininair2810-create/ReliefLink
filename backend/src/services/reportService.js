@@ -17,6 +17,7 @@ const { ROLES } = require('../config/roles');
 const { generateId } = require('../utils/idGenerator');
 const { cleanDoc, cleanDocs } = require('../utils/modelHelpers');
 const ApiError = require('../utils/ApiError');
+const { addGenerativeTriage } = require('./generativeTriage');
 
 function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -179,6 +180,8 @@ async function createReport(payload, user = null) {
       },
     ],
   });
+
+  await addGenerativeTriage(reportData);
 
   const session = await mongoose.startSession();
   let createdReport;
