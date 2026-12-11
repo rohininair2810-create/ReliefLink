@@ -174,28 +174,22 @@ const DonorAuth: React.FC = () => {
         </div>
 
         <div className="w-full max-w-md">
-          {/* Demo credentials */}
-          <div
-            className="mb-6 p-4 rounded-xl border"
-            style={{ backgroundColor: '#FFF8E6', borderColor: amber }}
-          >
-            <p className="text-xs font-semibold mb-1" style={{ color: amber }}>
-              🔑 Demo Credentials
-            </p>
-            <p className="text-xs" style={{ color: '#718096' }}>
-              Email: <span className="font-mono font-semibold text-gray-700">helpinghand@example.com</span>
-            </p>
-            <p className="text-xs" style={{ color: '#718096' }}>
-              Password: <span className="font-mono font-semibold text-gray-700">demo123</span>
-            </p>
-            <button
-              onClick={fillDemo}
-              className="mt-2 text-xs font-semibold underline"
-              style={{ color: amber }}
+          {import.meta.env.VITE_ENABLE_DEMO_HINTS === 'true' && (
+            <div
+              className="mb-6 p-4 rounded-xl border"
+              style={{ backgroundColor: '#FFF8E6', borderColor: amber }}
             >
-              Auto-fill credentials →
-            </button>
-          </div>
+              <p className="text-xs font-semibold mb-1" style={{ color: amber }}>
+                Demo Account
+              </p>
+              <p className="text-xs" style={{ color: '#718096' }}>
+                Email: <span className="font-mono font-semibold text-gray-700">helpinghand@example.com</span>
+              </p>
+              <p className="text-xs" style={{ color: '#718096' }}>
+                Use the team-provisioned demo password to sign in.
+              </p>
+            </div>
+          )}
 
           {/* Card */}
           <div className="bg-white rounded-2xl shadow-lg overflow-hidden">

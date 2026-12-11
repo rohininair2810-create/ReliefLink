@@ -2,12 +2,12 @@ import React, { createContext, useContext, useState, useEffect, ReactNode } from
 import type { PortalRole, User } from '../types';
 import { apiRequest, getStoredToken, setStoredToken } from '../services/api';
 
-// Demo credentials reference for UI auto-fill helpers
+// Demo account identifiers (passwords are managed via environment/team provisioning)
 export const DEMO_USERS = {
-  victim: { id: 'V001', email: 'priya.sharma@demo.com', password: 'demo123', name: 'Priya Sharma', role: 'victim' as PortalRole, phone: '+91-9876543210' },
-  volunteer: { id: 'VOL001', email: 'arjun.kumar@demo.com', password: 'demo123', name: 'Arjun Kumar', role: 'volunteer' as PortalRole, phone: '+91-9876543211' },
-  authority: { id: 'AUTH001', email: 'collector@district.gov.in', password: 'admin123', name: 'District Collector Raj Patel', role: 'authority' as PortalRole, phone: '+91-9876543212' },
-  donor: { id: 'D001', email: 'helpinghand@example.com', password: 'demo123', name: 'Helping Hand Foundation', role: 'donor' as PortalRole, phone: '+91-9876543213' },
+  victim: { id: 'V001', email: 'priya.sharma@demo.com', name: 'Priya Sharma', role: 'victim' as PortalRole, phone: '+91-9876543210' },
+  volunteer: { id: 'VOL001', email: 'arjun.kumar@demo.com', name: 'Arjun Kumar', role: 'volunteer' as PortalRole, phone: '+91-9876543211' },
+  authority: { id: 'AUTH001', email: 'collector@district.gov.in', name: 'District Collector Raj Patel', role: 'authority' as PortalRole, phone: '+91-9876543212' },
+  donor: { id: 'D001', email: 'helpinghand@example.com', name: 'Helping Hand Foundation', role: 'donor' as PortalRole, phone: '+91-9876543213' },
 };
 
 interface AuthResponse {

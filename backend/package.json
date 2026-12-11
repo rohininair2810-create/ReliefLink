@@ -8,6 +8,7 @@
     "dev": "node --watch src/server.js",
     "test": "node --test tests/*.test.js",
     "seed": "node src/scripts/seed.js",
+    "seed:demo": "node src/scripts/seed.js",
     "provision:authority": "node src/scripts/provisionAuthority.js"
   },
   "keywords": [
