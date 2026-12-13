@@ -1,8 +1,14 @@
 const express = require('express');
+const multer = require('multer');
 const reportController = require('../controllers/reportController');
 const { authenticate, optionalAuthenticate } = require('../middleware/authMiddleware');
 const { authorizeRoles } = require('../middleware/roleMiddleware');
-const { reportSubmissionLimiter } = require('../middleware/rateLimitMiddleware');
+const {
+  reportSubmissionLimiter,
+  translationLimiter,
+  audioTranscriptionLimiter,
+} = require('../middleware/rateLimitMiddleware');
+const { isAllowedAudioMimeType } = require('../services/generativeTriage');
 const {
   validateBody,
   isNonEmptyString,
@@ -109,6 +115,28 @@ function authorizeOptionalReportSubmitter(req, _res, next) {
   return next();
 }
 
+const audioUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 10 * 1024 * 1024, // 10 MB max
+    files: 1,
+  },
+  fileFilter(_req, file, cb) {
+    if (!isAllowedAudioMimeType(file.mimetype)) {
+      return cb(new ApiError(400, `Unsupported audio MIME type: ${file.mimetype}`));
+    }
+    return cb(null, true);
+  },
+});
+
+// Public guest + authenticated audio transcription
+router.post(
+  '/transcribe-audio',
+  audioTranscriptionLimiter,
+  audioUpload.single('audio'),
+  reportController.transcribeAudio
+);
+
 // Public guest + authenticated victim/authority emergency report submission
 router.post(
   '/',
@@ -151,6 +179,13 @@ router.post(
   authorizeRoles(ROLES.AUTHORITY),
   validateBody(validateNote),
   reportController.addNote
+);
+
+router.post(
+  '/:id/translate',
+  authorizeRoles(ROLES.AUTHORITY),
+  translationLimiter,
+  reportController.translateReport
 );
 
 router.delete(
