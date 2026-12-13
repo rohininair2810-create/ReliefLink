@@ -22,6 +22,7 @@ import { useAuth } from '../../store/AuthContext';
 import { useAppState } from '../../store/AppContext';
 import { PortalLayout } from '../../components/layout/PortalLayout';
 import { DemoBanner } from '../../components/common/UIComponents';
+import VoiceNoteRecorder from '../../components/forms/VoiceNoteRecorder';
 import type { Incident, DisasterType, SeverityLevel, ResourceRequest, ResourceCategory, UrgencyLevel } from '../../types';
 
 const SIDEBAR_ITEMS = [
@@ -290,6 +291,12 @@ export default function EmergencyReport() {
                     className="input-field"
                   />
                 </div>
+
+                <VoiceNoteRecorder
+                  onAddToDescription={(text) =>
+                    setDescription((prev) => (prev.trim() ? `${prev.trim()}\n${text}` : text))
+                  }
+                />
 
                 <div className="flex justify-end pt-4">
                   <button

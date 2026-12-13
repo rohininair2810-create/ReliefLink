@@ -23,7 +23,9 @@ import {
   FileSearch,
   LayoutDashboard,
   Map,
+  Languages,
 } from 'lucide-react';
+import { apiRequest } from '../../services/api';
 import { useAuth } from '../../store/AuthContext';
 import { useAppState } from '../../store/AppContext';
 import { PortalLayout } from '../../components/layout/PortalLayout';
@@ -61,6 +63,42 @@ export default function IncidentManagement() {
 
   // Team assignment
   const [assignVolunteerId, setAssignVolunteerId] = useState('');
+
+  // Translation state
+  const [showTranslateReview, setShowTranslateReview] = useState(false);
+  const [translateReviewText, setTranslateReviewText] = useState('');
+  const [translating, setTranslating] = useState(false);
+  const [translationResult, setTranslationResult] = useState<string | null>(null);
+  const [translationError, setTranslationError] = useState<string | null>(null);
+
+  const openIncidentModal = (inc: Incident) => {
+    setSelectedIncident(inc);
+    setShowTranslateReview(false);
+    setTranslateReviewText(inc.description || '');
+    setTranslationResult(null);
+    setTranslationError(null);
+  };
+
+  const handleConfirmTranslate = async () => {
+    if (!selectedIncident || !translateReviewText.trim()) return;
+    setTranslating(true);
+    setTranslationError(null);
+    try {
+      const res = await apiRequest<{ reportId: string; translation: string }>(
+        `/reports/${selectedIncident.id}/translate`,
+        {
+          method: 'POST',
+          body: { text: translateReviewText },
+        }
+      );
+      setTranslationResult(res.translation);
+      setShowTranslateReview(false);
+    } catch (err: any) {
+      setTranslationError(err?.message || 'Unable to translate report text.');
+    } finally {
+      setTranslating(false);
+    }
+  };
 
   const filteredIncidents = state.incidents.filter((inc) => {
     const matchesSearch =
@@ -240,7 +278,7 @@ export default function IncidentManagement() {
                     </td>
                     <td className="py-3 px-4 text-right">
                       <button
-                        onClick={() => setSelectedIncident(inc)}
+                        onClick={() => openIncidentModal(inc)}
                         className="btn-primary text-xs py-1 px-3"
                       >
                         Triage & Action
@@ -289,6 +327,22 @@ export default function IncidentManagement() {
                     <div><strong>Landmark:</strong> {selectedIncident.location.landmark}</div>
                   )}
                   <p className="text-gray-600 pt-2 border-t">{selectedIncident.description}</p>
+                  {selectedIncident.description?.trim() && (
+                    <div className="pt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTranslateReviewText(selectedIncident.description || '');
+                          setTranslationError(null);
+                          setShowTranslateReview((prev) => !prev);
+                        }}
+                        className="btn-secondary text-xs py-1.5 px-3 inline-flex items-center gap-1.5"
+                      >
+                        <Languages size={14} className="text-teal" />
+                        Translate to English
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-2">
@@ -307,6 +361,67 @@ export default function IncidentManagement() {
                   </div>
                 </div>
               </div>
+
+              {/* Translation Review & Result */}
+              {(showTranslateReview || translationResult || translationError) && (
+                <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-3 text-xs">
+                  {showTranslateReview && (
+                    <div className="space-y-2">
+                      <div className="font-bold text-[#172D40] flex items-center gap-1.5">
+                        <Languages size={15} className="text-teal" />
+                        Review Text Before Translation
+                      </div>
+                      <p className="text-gray-500">
+                        Only the description below will be sent to AI translation. Remove any identifying details before confirming.
+                      </p>
+                      <textarea
+                        rows={3}
+                        maxLength={4000}
+                        value={translateReviewText}
+                        onChange={(e) => setTranslateReviewText(e.target.value)}
+                        className="input-field text-xs"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowTranslateReview(false)}
+                          disabled={translating}
+                          className="btn-secondary text-xs"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleConfirmTranslate}
+                          disabled={translating || !translateReviewText.trim()}
+                          className="btn-primary text-xs"
+                        >
+                          {translating ? 'Translating…' : 'Confirm & Translate'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {translationError && (
+                    <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700">
+                      {translationError}
+                    </div>
+                  )}
+
+                  {translationResult && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                      <div className="bg-gray-50 p-3 rounded-lg border border-gray-200 space-y-1">
+                        <div className="font-bold text-gray-600 uppercase text-[10px]">Original Description</div>
+                        <p className="text-gray-800 whitespace-pre-wrap">{selectedIncident.description}</p>
+                      </div>
+                      <div className="bg-teal/5 p-3 rounded-lg border border-teal/20 space-y-1">
+                        <div className="font-bold text-teal uppercase text-[10px]">AI translation</div>
+                        <p className="text-[#172D40] whitespace-pre-wrap">{translationResult}</p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Preliminary AI Assessment Panel */}
               {selectedIncident.aiAssessment && (
